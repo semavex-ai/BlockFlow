@@ -89,7 +89,7 @@ This allows you to achieve **data immutability, chain verification, and audit tr
 
 You can find a complete example of how to use **BlockFlow.Core** in the following GitHub repository:  
 
-👉 [BlockFlow.Core Example Repository](https://github.com/yourusername/BlockFlow.Core.Example)
+👉 [BlockFlow.Core Example Repository](https://github.com/ibrahimalhallak/BlockChain.git)
 
 ## 💬 Support
 
