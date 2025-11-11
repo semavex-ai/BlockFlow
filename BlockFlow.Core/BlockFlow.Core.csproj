@@ -1,0 +1,49 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Version>1.0.0</Version>
+    <Authors>Ibrahim Al Hallak</Authors>
+    <Company>Alkatek</Company>
+    <Description>Lightweight blockchain-style data persistence layer for .NET 8 and above.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
+    <PackageTags>Blockchain;Fintech;DataIntegrity;ORM;Encryption;Crypto;PostgreSQL;SQLServer</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/ibrahimalhallak/BlockFlow</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/ibrahimalhallak/BlockFlow</PackageProjectUrl>
+    <PackageReleaseNotes>
+      - Initial release of BlockFlow.Core v1.0.0
+      - Full PostgreSQL integration support
+      - Beta support for SQL Server (experimental)
+      - Available on NuGet.org for free until March 01, 2026
+      - After March 01, 2026, this package will require a commercial license
+    </PackageReleaseNotes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="DbBasics\PostgreSQL\create_block.sql" />
+    <EmbeddedResource Include="DbBasics\PostgreSQL\create_schema.sql" />
+    <EmbeddedResource Include="DbBasics\PostgreSQL\prevent_modifications_triggers.sql" />
+    <EmbeddedResource Include="DbBasics\SqlServer\create_block.sql" />
+    <EmbeddedResource Include="DbBasics\SqlServer\create_schema.sql" />
+    <EmbeddedResource Include="DbBasics\SqlServer\prevent_modifications_triggers.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.66" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="DbBasics\Models\" />
+  </ItemGroup>
+
+</Project>
