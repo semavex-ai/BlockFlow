@@ -19,8 +19,7 @@
       - Initial release of BlockFlow.Core v1.0.0
       - Full PostgreSQL integration support
       - Beta support for SQL Server (experimental)
-      - Available on NuGet.org for free until March 01, 2026
-      - After March 01, 2026, this package will require a commercial license
+      - Check Readme for more details
     </PackageReleaseNotes>
   </PropertyGroup>
 

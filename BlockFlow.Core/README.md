@@ -28,7 +28,7 @@ This allows you to achieve **data immutability, chain verification, and audit tr
 
 ## 🔑 Key Concepts
 
-- **Immutable Blocks** — Once created, data cannot be directly modified.
+- **Immutable Blocks** — Once created, data cannot be directly modified (Configurable).
 - **Automatic History Tracking** — Each update produces a historical record.
 - **Chain Verification** — Every block links to the previous one via hash chaining.
 - **Object Mapper Integration** — Encrypted data is automatically mapped to POCO classes during CRUD operations.
@@ -36,7 +36,36 @@ This allows you to achieve **data immutability, chain verification, and audit tr
 
 ---
 
-## 🧩 Core CRUD Operations
+## 💡 Use Cases
+
+### 1. Financial Transactions
+- Track and verify blockchain-style transactions in fintech apps
+- Ensure immutability and traceability of payment logs
+
+### 2. Supply Chain Management
+- Record events across multiple parties in a supply chain
+- Maintain a secure, auditable history of goods movement
+
+### 3. Data Audit & Compliance
+- Keep a tamper-proof log of sensitive data changes
+- Ideal for compliance with regulations like GDPR or PCI DSS
+
+### 4. Decentralized Applications (DApps)
+- Integrate blockchain database features in .NET applications
+- Prototype decentralized apps without full blockchain setup
+
+### 5. Hybrid Database Scenarios
+- Use PostgreSQL as primary storage with blockchain-style ledger
+- Optional beta SQL Server support for enterprise environments
+
+### 6. Cryptocurrency / Token Management
+- Manage transactions, wallets, and token balances securely
+- Maintain a tamper-proof ledger for crypto-based applications
+- Useful for small-scale blockchain prototypes or educational platforms
+
+---
+
+## 🧩 Core Operations
 
 | Method | Description |
 |--------|--------------|
@@ -61,5 +90,11 @@ This allows you to achieve **data immutability, chain verification, and audit tr
 You can find a complete example of how to use **BlockFlow.Core** in the following GitHub repository:  
 
 👉 [BlockFlow.Core Example Repository](https://github.com/yourusername/BlockFlow.Core.Example)
+
+## 💬 Support
+
+For questions, feedback, or inquiries, please contact us at:
+
+📧 [support@alkatek.ca](mailto:support@alkatek.ca)
 
 
