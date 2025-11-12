@@ -4,8 +4,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
-    <Version>1.0.0</Version>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <Version>1.0.3</Version>
     <Authors>Ibrahim Al Hallak</Authors>
     <Company>Alkatek</Company>
     <Description>Lightweight blockchain-style data persistence layer for .NET 8 and above.</Description>
@@ -16,7 +16,7 @@
     <RepositoryUrl>https://github.com/ibrahimalhallak/BlockFlow</RepositoryUrl>
     <PackageProjectUrl>https://github.com/ibrahimalhallak/BlockFlow</PackageProjectUrl>
     <PackageReleaseNotes>
-      - Initial release of BlockFlow.Core v1.0.0
+      - Initial release of BlockFlow.Core v1.0.3
       - Full PostgreSQL integration support
       - Beta support for SQL Server (experimental)
       - Check Readme for more details
@@ -24,9 +24,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="bin\Release\net8.0\Dotfuscated\BlockFlow.Core.dll" Pack="true" PackagePath="lib\net8.0\" />
     <None Include="README.md" Pack="true" PackagePath="" />
   </ItemGroup>
-
+  
   <ItemGroup>
     <EmbeddedResource Include="DbBasics\PostgreSQL\create_block.sql" />
     <EmbeddedResource Include="DbBasics\PostgreSQL\create_schema.sql" />
