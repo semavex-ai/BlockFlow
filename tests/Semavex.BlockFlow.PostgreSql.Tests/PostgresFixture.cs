@@ -21,13 +21,30 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public static string NewSchemaName() => "t_" + Guid.NewGuid().ToString("N")[..16];
 
-    public ServiceProvider CreateServices(string schema) =>
+    public ServiceProvider CreateServices(string schema, Action<BlockFlowBuilder>? configure = null) =>
         new ServiceCollection()
             .AddLogging()
-            .AddBlockFlow(blockFlow => blockFlow
-                .UsePostgreSql(ConnectionString)
-                .UseSchema(schema))
+            .AddBlockFlow(blockFlow =>
+            {
+                blockFlow.UsePostgreSql(ConnectionString).UseSchema(schema);
+                configure?.Invoke(blockFlow);
+            })
             .BuildServiceProvider();
+
+    public async Task<List<T>> QueryAsync<T>(string sql, Func<NpgsqlDataReader, T> read, CancellationToken cancellationToken)
+    {
+        await using var dataSource = NpgsqlDataSource.Create(ConnectionString);
+        await using var command = dataSource.CreateCommand(sql);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+        var rows = new List<T>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(read(reader));
+        }
+
+        return rows;
+    }
 
     public async Task<int[]> ReadSchemaVersionsAsync(string schema, CancellationToken cancellationToken)
     {

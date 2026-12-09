@@ -1,0 +1,92 @@
+using Semavex.BlockFlow.Model;
+
+namespace Semavex.BlockFlow.Storage;
+
+// The contract between the core and a database provider. It stays internal until a second
+// provider exists, so it can still change without breaking anyone.
+//
+// Providers only move bytes: all encryption, hashing and chaining happens in the core, so every
+// provider produces identical, verifiable ledgers.
+
+/// <summary>Database access for one BlockFlow schema.</summary>
+internal interface IBlockFlowStorage
+{
+    Task<CurrentRecord?> ReadCurrentAsync(EntityModel entity, object key, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<LedgerRecord>> ReadLedgerAsync(EntityModel entity, object key, CancellationToken cancellationToken);
+
+    Task<DataKeyRecord?> ReadDataKeyAsync(EntityModel entity, object key, CancellationToken cancellationToken);
+
+    Task<ChainKeyRecord?> ReadChainKeyAsync(CancellationToken cancellationToken);
+
+    /// <summary>Stores <paramref name="candidate"/> unless a chain key exists, then returns the stored one.</summary>
+    Task<ChainKeyRecord> CreateChainKeyAsync(ChainKeyRecord candidate, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Starts a transaction that holds the entity table's write lock until it ends, so writes to one
+    /// table happen one at a time and its ledger sequence has no gaps.
+    /// </summary>
+    Task<IStorageWriteSession> BeginWriteAsync(EntityModel entity, CancellationToken cancellationToken);
+}
+
+/// <summary>A write transaction on one entity table. Disposing without committing rolls back.</summary>
+internal interface IStorageWriteSession : IAsyncDisposable
+{
+    /// <summary>The last ledger entry, or sequence 0 with the genesis chain value when the ledger is empty.</summary>
+    Task<LedgerHead> ReadHeadAsync(CancellationToken cancellationToken);
+
+    Task<EntityState> ReadEntityStateAsync(object key, CancellationToken cancellationToken);
+
+    Task AppendAsync(LedgerRecord record, CancellationToken cancellationToken);
+
+    /// <summary>Inserts or replaces the entity's current state.</summary>
+    Task WriteCurrentAsync(CurrentRecord record, CancellationToken cancellationToken);
+
+    Task DeleteCurrentAsync(object key, CancellationToken cancellationToken);
+
+    Task InsertDataKeyAsync(DataKeyRecord record, CancellationToken cancellationToken);
+
+    /// <summary>Destroys the wrapped data key, keeping a record of when.</summary>
+    Task EraseDataKeyAsync(object key, DateTimeOffset erasedAt, CancellationToken cancellationToken);
+
+    Task CommitAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>One row of an entity's append-only ledger.</summary>
+internal sealed record LedgerRecord(
+    long Sequence,
+    object EntityKey,
+    int Version,
+    ChangeKind Kind,
+    DateTimeOffset RecordedAt,
+    byte[]? Payload,
+    byte[] EntryHash,
+    byte[] ChainValue);
+
+/// <summary>An entity's current state: unencrypted attributes as JSON, encrypted properties as ciphertext.</summary>
+internal sealed record CurrentRecord(
+    object EntityKey,
+    int Version,
+    string Attributes,
+    byte[]? Secrets,
+    long LedgerSequence,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>An entity's wrapped data key. After erasure only the timestamps remain.</summary>
+internal sealed record DataKeyRecord(
+    object EntityKey,
+    string? MasterKeyId,
+    byte[]? WrappedKey,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? ErasedAt)
+{
+    public bool IsErased => ErasedAt is not null;
+}
+
+/// <summary>The schema's wrapped chain key.</summary>
+internal sealed record ChainKeyRecord(string MasterKeyId, byte[] WrappedKey);
+
+internal sealed record LedgerHead(long Sequence, byte[] ChainValue);
+
+/// <summary>What a write needs to know about an entity, read inside the write transaction.</summary>
+internal sealed record EntityState(CurrentRecord? Current, int LastVersion, DataKeyRecord? DataKey);

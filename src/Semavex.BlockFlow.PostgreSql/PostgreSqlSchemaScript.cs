@@ -1,45 +1,57 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using Semavex.BlockFlow.Model;
 
 namespace Semavex.BlockFlow.PostgreSql;
 
-/// <summary>The SQL that creates BlockFlow's database objects in PostgreSQL.</summary>
+/// <summary>The SQL that creates BlockFlow's database objects in PostgreSQL (14 or later).</summary>
 internal static class PostgreSqlSchemaScript
 {
     /// <summary>
-    /// The schema version this library creates. Bump it, and add the upgrade SQL,
-    /// whenever the database layout changes.
+    /// The layout version this library creates. Until 2.0.0 ships, version 1 may still change;
+    /// after that, bump it and add upgrade SQL whenever the layout changes.
     /// </summary>
     public const int CurrentVersion = 1;
 
     public const string VersionTableName = "blockflow_schema_version";
 
+    public const string ChainKeyTableName = "blockflow_chain_key";
+
+    private const string RejectFunctionName = "blockflow_reject_ledger_change";
+
+    private const int MaxIdentifierBytes = 63;
+
     /// <summary>Quotes an identifier. Names are validated already; quoting also lets reserved words such as "order" be used.</summary>
     public static string Quote(string identifier) =>
         "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 
-    public static string VersionTable(string schema) => $"{Quote(schema)}.{Quote(VersionTableName)}";
+    public static string Table(string schema, string table) => $"{Quote(schema)}.{Quote(table)}";
+
+    public static string VersionTable(string schema) => Table(schema, VersionTableName);
+
+    public static string ChainKeyTable(string schema) => Table(schema, ChainKeyTableName);
 
     /// <summary>
     /// A stable advisory-lock key per schema, so concurrent setups of the same schema
     /// (several app instances starting together) run one at a time.
     /// </summary>
-    public static long LockKey(string schema)
-    {
-        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-        SHA256.HashData(Encoding.UTF8.GetBytes("Semavex.BlockFlow:schema:" + schema), hash);
-        return BinaryPrimitives.ReadInt64BigEndian(hash);
-    }
+    public static long SchemaLockKey(string schema) => LockKey("schema:" + schema);
 
-    public static string AcquireLock(string schema) => $"SELECT pg_advisory_xact_lock({LockKey(schema)});";
+    /// <summary>The advisory-lock key that serializes writes to one entity table.</summary>
+    public static long LedgerLockKey(string schema, string table) => LockKey($"ledger:{schema}.{table}");
 
-    /// <summary>The idempotent statements that create or upgrade the schema.</summary>
-    public static string Build(string schema)
+    public static string AcquireLock(string schema) => $"SELECT pg_advisory_xact_lock({SchemaLockKey(schema)});";
+
+    /// <summary>The idempotent statements that create or upgrade the schema and every entity's tables.</summary>
+    public static string Build(BlockFlowModel model)
     {
+        var schema = model.Schema;
         var versionTable = VersionTable(schema);
+        var rejectFunction = $"{Quote(schema)}.{Quote(RejectFunctionName)}";
 
-        return $"""
+        var sql = new StringBuilder();
+        sql.Append($"""
             CREATE SCHEMA IF NOT EXISTS {Quote(schema)};
 
             CREATE TABLE IF NOT EXISTS {versionTable} (
@@ -50,19 +62,130 @@ internal static class PostgreSqlSchemaScript
             INSERT INTO {versionTable} (version)
             VALUES ({CurrentVersion})
             ON CONFLICT (version) DO NOTHING;
-            """;
+
+            CREATE TABLE IF NOT EXISTS {ChainKeyTable(schema)} (
+                id          smallint    NOT NULL PRIMARY KEY CHECK (id = 1),
+                key_id      text        NOT NULL,
+                wrapped_key bytea       NOT NULL,
+                created_at  timestamptz NOT NULL DEFAULT now()
+            );
+
+            CREATE OR REPLACE FUNCTION {rejectFunction}() RETURNS trigger
+            LANGUAGE plpgsql AS $blockflow$
+            BEGIN
+                RAISE EXCEPTION 'BlockFlow ledger %.% is append-only: % is not allowed',
+                    TG_TABLE_SCHEMA, TG_TABLE_NAME, TG_OP;
+            END;
+            $blockflow$;
+            """);
+
+        foreach (var entity in model.Entities)
+        {
+            sql.AppendLine().AppendLine();
+            AppendEntity(sql, schema, entity, rejectFunction);
+        }
+
+        return sql.ToString();
     }
 
     /// <summary>A self-contained script, with its own transaction and lock, for running by hand.</summary>
-    public static string BuildStandalone(string schema) => $"""
-        -- Semavex.BlockFlow: schema "{schema}", schema version {CurrentVersion}.
-        -- Safe to run more than once.
+    public static string BuildStandalone(BlockFlowModel model) => $"""
+        -- Semavex.BlockFlow: schema "{model.Schema}", layout version {CurrentVersion}.
+        -- Safe to run more than once. BlockFlow creates its chain key on first use.
         BEGIN;
 
-        {AcquireLock(schema)}
+        {AcquireLock(model.Schema)}
 
-        {Build(schema)}
+        {Build(model)}
 
         COMMIT;
         """;
+
+    private static void AppendEntity(StringBuilder sql, string schema, EntityModel entity, string rejectFunction)
+    {
+        var keyType = entity.KeyKind switch
+        {
+            KeyKind.Guid => "uuid",
+            KeyKind.Int64 => "bigint",
+            _ => "text",
+        };
+
+        var current = Table(schema, entity.TableName);
+        var ledger = Table(schema, entity.LedgerTableName);
+        var keys = Table(schema, entity.KeysTableName);
+
+        sql.Append($"""
+            -- {entity.ClrType.FullName}
+            CREATE TABLE IF NOT EXISTS {current} (
+                entity_key {keyType}   NOT NULL PRIMARY KEY,
+                version    integer     NOT NULL,
+                attributes jsonb       NOT NULL,
+                secrets    bytea       NULL,
+                ledger_seq bigint      NOT NULL,
+                updated_at timestamptz NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS {ledger} (
+                seq         bigint      NOT NULL PRIMARY KEY,
+                entity_key  {keyType}   NOT NULL,
+                version     integer     NOT NULL,
+                operation   smallint    NOT NULL,
+                recorded_at timestamptz NOT NULL,
+                payload     bytea       NULL,
+                entry_hash  bytea       NOT NULL,
+                chain_value bytea       NOT NULL,
+                UNIQUE (entity_key, version)
+            );
+
+            CREATE OR REPLACE TRIGGER blockflow_append_only
+                BEFORE UPDATE OR DELETE ON {ledger}
+                FOR EACH ROW EXECUTE FUNCTION {rejectFunction}();
+
+            CREATE OR REPLACE TRIGGER blockflow_no_truncate
+                BEFORE TRUNCATE ON {ledger}
+                FOR EACH STATEMENT EXECUTE FUNCTION {rejectFunction}();
+
+            CREATE TABLE IF NOT EXISTS {keys} (
+                entity_key  {keyType}   NOT NULL PRIMARY KEY,
+                key_id      text        NULL,
+                wrapped_key bytea       NULL,
+                created_at  timestamptz NOT NULL,
+                erased_at   timestamptz NULL,
+                CHECK ((wrapped_key IS NULL) = (erased_at IS NOT NULL)),
+                CHECK ((key_id IS NULL) = (erased_at IS NOT NULL))
+            );
+            """);
+
+        foreach (var property in entity.IndexedProperties)
+        {
+            sql.AppendLine().AppendLine().Append(
+                $"CREATE INDEX IF NOT EXISTS {Quote(IndexName(entity, property))} ON {current} " +
+                $"((attributes ->> {Literal(property.JsonName)}));");
+        }
+    }
+
+    /// <summary>
+    /// Index names are scoped to the schema and limited to 63 bytes. Long names are shortened
+    /// with a hash so they stay unique instead of being silently truncated by PostgreSQL.
+    /// </summary>
+    private static string IndexName(EntityModel entity, PropertyModel property)
+    {
+        var name = $"{entity.TableName}_ix_{property.JsonName}";
+        if (Encoding.UTF8.GetByteCount(name) <= MaxIdentifierBytes)
+        {
+            return name;
+        }
+
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)), 0, 4).ToLowerInvariant();
+        return $"{entity.TableName}_ix_{hash}";
+    }
+
+    private static string Literal(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
+
+    private static long LockKey(string name)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(Encoding.UTF8.GetBytes("Semavex.BlockFlow:" + name), hash);
+        return BinaryPrimitives.ReadInt64BigEndian(hash);
+    }
 }

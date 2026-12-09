@@ -18,14 +18,15 @@ Tamper-evident, encrypted data history for .NET and PostgreSQL, with erasure tha
   unreadable, while the history still verifies.
 - **Queryable.** Unencrypted fields stay queryable, and `[Indexed]` ones get a database index.
 
-**Built so far:** configuration, entity registration and validation, and database schema setup.
-Encryption, the hash chain, verification and checkpoints are the next milestones.
+**Built so far:** configuration, encrypted storage with per-entity keys, the hash chain, history
+and erasure. Verification reports and external checkpoints are the next milestone; querying by
+unencrypted fields comes after that.
 
 ## Packages
 
 | Package | Purpose |
 |---|---|
-| `Semavex.BlockFlow` | Core: configuration, entity model, and (coming) encryption and verification. Database-independent. |
+| `Semavex.BlockFlow` | Core: configuration, entity model, encryption and the hash chain. Database-independent. |
 | `Semavex.BlockFlow.PostgreSql` | PostgreSQL provider. Install this one; it brings in the core. |
 
 ## Quick start
@@ -33,14 +34,26 @@ Encryption, the hash chain, verification and checkpoints are the next milestones
 ```csharp
 using Semavex.BlockFlow;
 
+// A random 32-byte master key from your secret store, never from the database.
+var masterKey = Convert.FromBase64String(builder.Configuration["BlockFlow:MasterKey"]!);
+
 builder.Services.AddBlockFlow(blockFlow => blockFlow
     .UsePostgreSql(builder.Configuration.GetConnectionString("Ledger")!)
+    .UseKeyProvider(new LocalKeyProvider("2026-12", masterKey))
     .AddEntity<Payment>());
 
 var app = builder.Build();
 
 // Creates BlockFlow's schema and tables if needed. Safe to run on every startup.
 await app.Services.EnsureBlockFlowSchemaAsync();
+
+// Then, wherever you need it:
+var store = app.Services.GetRequiredService<IBlockFlowStore>();
+
+await store.InsertAsync(new Payment { Id = paymentId, AccountId = "acc-1", Amount = 10, CardNumber = "4111..." });
+var payment = await store.FindAsync<Payment>(paymentId);
+var history = await store.GetHistoryAsync<Payment>(paymentId); // every version, oldest first
+await store.EraseAsync<Payment>(paymentId);                      // all versions become unreadable
 
 public sealed class Payment
 {
@@ -59,10 +72,35 @@ public sealed class Payment
 If your team applies database changes itself, get the SQL from
 `IBlockFlowSchema.GenerateScript()` instead of calling `EnsureBlockFlowSchemaAsync`.
 
+Create a master key with `LocalKeyProvider.GenerateKey()`. To keep master keys in a key management
+service instead, implement `IBlockFlowKeyProvider`.
+
+## How data is stored
+
+Each entity type gets three tables:
+
+- **`payment_ledger`**: every change, appended and never modified. Each entry holds the whole entity,
+  encrypted, and is linked to the previous entry by an HMAC-SHA256 chain. Triggers reject updates,
+  deletes and truncation; changes made around them break the chain.
+- **`payment`**: the current state of each entity, for fast reads. Unencrypted properties are kept as
+  queryable JSON; `[Encrypted]` ones are encrypted.
+- **`payment_keys`**: each entity's own data key, encrypted ("wrapped") with your master key.
+
+Encryption is AES-256-GCM. Every ciphertext is bound to its schema, table, entity key and version, so
+reads detect ciphertext that was altered, copied from another entity or paired with another version.
+Checking the whole chain, and the current state against it, is the verification milestone.
+
+**Erasure** destroys the entity's data key. Its current state is removed and every version in the
+ledger becomes permanently unreadable, but the ledger itself is untouched, so the chain still
+verifies. Copies in database backups remain readable until those backups expire.
+
+**Keys are stored unencrypted**, since they identify entities. Don't use personal data, such as
+email addresses, as keys.
+
 ## Requirements
 
 - .NET 8 or .NET 10
-- PostgreSQL (tested with PostgreSQL 18)
+- PostgreSQL 14 or later (tested with PostgreSQL 18)
 
 ## Building from source
 

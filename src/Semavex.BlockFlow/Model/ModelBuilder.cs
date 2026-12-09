@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Reflection;
+using System.Text.Json.Serialization;
 
 namespace Semavex.BlockFlow.Model;
 
@@ -14,20 +15,26 @@ internal static class ModelBuilder
     public static BlockFlowModel Build(string schema, IReadOnlyList<EntityRegistration> registrations)
     {
         var entities = new List<EntityModel>(registrations.Count);
+
+        // Each entity owns three tables: its own, plus "_ledger" and "_keys" variants.
         var typesByTable = new Dictionary<string, Type>(StringComparer.Ordinal);
 
         foreach (var registration in registrations)
         {
             var entity = BuildEntity(registration);
 
-            if (typesByTable.TryGetValue(entity.TableName, out var otherType))
+            foreach (var table in new[] { entity.TableName, entity.LedgerTableName, entity.KeysTableName })
             {
-                throw new InvalidOperationException(
-                    $"Entity types '{otherType.FullName}' and '{entity.ClrType.FullName}' both use table '{entity.TableName}'. " +
-                    "Give one of them a different name with ToTable(...).");
+                if (typesByTable.TryGetValue(table, out var otherType))
+                {
+                    throw new InvalidOperationException(
+                        $"Entity types '{otherType.FullName}' and '{entity.ClrType.FullName}' both use table '{table}'. " +
+                        "Give one of them a different name with ToTable(...).");
+                }
+
+                typesByTable.Add(table, entity.ClrType);
             }
 
-            typesByTable.Add(entity.TableName, entity.ClrType);
             entities.Add(entity);
         }
 
@@ -50,7 +57,8 @@ internal static class ModelBuilder
             .Where(property =>
                 property.GetIndexParameters().Length == 0 &&
                 property.GetMethod is { IsPublic: true } &&
-                property.SetMethod is not null)
+                property.SetMethod is not null &&
+                property.GetCustomAttribute<JsonIgnoreAttribute>(inherit: true) is not { Condition: JsonIgnoreCondition.Always })
             .Select(property => new PropertyModel(
                 property,
                 isEncrypted: property.IsDefined(typeof(EncryptedAttribute), inherit: true),

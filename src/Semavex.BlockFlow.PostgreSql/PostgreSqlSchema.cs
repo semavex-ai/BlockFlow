@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Semavex.BlockFlow.Model;
+using Semavex.BlockFlow.Security;
 
 namespace Semavex.BlockFlow.PostgreSql;
 
@@ -10,51 +11,64 @@ internal sealed partial class PostgreSqlSchema : IBlockFlowSchema
 {
     private readonly PostgreSqlConnectionSource _connectionSource;
     private readonly BlockFlowModel _model;
+    private readonly ChainKeyStore? _chainKeys;
     private readonly ILogger _logger;
 
-    // The logger is optional so BlockFlow also works in apps that haven't registered logging.
+    // The chain key store exists only when a key provider is configured, and logging is optional
+    // so BlockFlow also works in apps that haven't registered it.
     public PostgreSqlSchema(
         PostgreSqlConnectionSource connectionSource,
         BlockFlowModel model,
+        ChainKeyStore? chainKeys = null,
         ILogger<PostgreSqlSchema>? logger = null)
     {
         _connectionSource = connectionSource;
         _model = model;
+        _chainKeys = chainKeys;
         _logger = logger ?? (ILogger)NullLogger.Instance;
     }
 
-    public string GenerateScript() => PostgreSqlSchemaScript.BuildStandalone(_model.Schema);
+    public string GenerateScript() => PostgreSqlSchemaScript.BuildStandalone(_model);
 
     public async Task EnsureCreatedAsync(CancellationToken cancellationToken = default)
     {
         var schema = _model.Schema;
         LogEnsuring(_logger, schema);
 
-        await using var connection = await _connectionSource.DataSource
+        await using (var connection = await _connectionSource.DataSource
             .OpenConnectionAsync(cancellationToken)
-            .ConfigureAwait(false);
-        await using var transaction = await connection
-            .BeginTransactionAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        await ExecuteAsync(connection, transaction, PostgreSqlSchemaScript.AcquireLock(schema), cancellationToken)
-            .ConfigureAwait(false);
-
-        var installedVersion = await GetInstalledVersionAsync(connection, transaction, schema, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (installedVersion > PostgreSqlSchemaScript.CurrentVersion)
+            .ConfigureAwait(false))
         {
-            throw new InvalidOperationException(
-                $"Schema '{schema}' was set up by a newer version of BlockFlow (schema version {installedVersion}; " +
-                $"this version supports up to {PostgreSqlSchemaScript.CurrentVersion}). Upgrade the Semavex.BlockFlow packages.");
+            await using var transaction = await connection
+                .BeginTransactionAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            await ExecuteAsync(connection, transaction, PostgreSqlSchemaScript.AcquireLock(schema), cancellationToken)
+                .ConfigureAwait(false);
+
+            var installedVersion = await GetInstalledVersionAsync(connection, transaction, schema, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (installedVersion > PostgreSqlSchemaScript.CurrentVersion)
+            {
+                throw new InvalidOperationException(
+                    $"Schema '{schema}' was set up by a newer version of BlockFlow (schema version {installedVersion}; " +
+                    $"this version supports up to {PostgreSqlSchemaScript.CurrentVersion}). Upgrade the Semavex.BlockFlow packages.");
+            }
+
+            await ExecuteAsync(connection, transaction, PostgreSqlSchemaScript.Build(_model), cancellationToken)
+                .ConfigureAwait(false);
+
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        await ExecuteAsync(connection, transaction, PostgreSqlSchemaScript.Build(schema), cancellationToken)
-            .ConfigureAwait(false);
+        // Create (or check) the chain key now, so a wrong master key fails at startup.
+        if (_chainKeys is not null && _model.Entities.Count > 0)
+        {
+            await _chainKeys.GetAsync(cancellationToken).ConfigureAwait(false);
+        }
 
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        LogReady(_logger, schema, PostgreSqlSchemaScript.CurrentVersion);
+        LogReady(_logger, schema, PostgreSqlSchemaScript.CurrentVersion, _model.Entities.Count);
     }
 
     private static async Task<int> GetInstalledVersionAsync(
@@ -95,6 +109,9 @@ internal sealed partial class PostgreSqlSchema : IBlockFlowSchema
     [LoggerMessage(EventId = 1001, Level = LogLevel.Debug, Message = "Ensuring BlockFlow schema '{Schema}' exists")]
     private static partial void LogEnsuring(ILogger logger, string schema);
 
-    [LoggerMessage(EventId = 1002, Level = LogLevel.Information, Message = "BlockFlow schema '{Schema}' is ready (schema version {Version})")]
-    private static partial void LogReady(ILogger logger, string schema, int version);
+    [LoggerMessage(
+        EventId = 1002,
+        Level = LogLevel.Information,
+        Message = "BlockFlow schema '{Schema}' is ready (layout version {Version}, {EntityCount} entity types)")]
+    private static partial void LogReady(ILogger logger, string schema, int version, int entityCount);
 }
