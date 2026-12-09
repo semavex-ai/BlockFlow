@@ -1,0 +1,79 @@
+using Microsoft.Extensions.DependencyInjection;
+using Semavex.BlockFlow.Model;
+
+namespace Semavex.BlockFlow;
+
+/// <summary>
+/// Configures BlockFlow: the database provider, the schema and the entity types it stores.
+/// Get one by calling <see cref="BlockFlowServiceCollectionExtensions.AddBlockFlow"/>.
+/// </summary>
+public sealed class BlockFlowBuilder
+{
+    /// <summary>The database schema BlockFlow uses when <see cref="UseSchema"/> isn't called.</summary>
+    public const string DefaultSchema = "blockflow";
+
+    private readonly List<EntityRegistration> _entities = [];
+
+    internal BlockFlowBuilder(IServiceCollection services)
+    {
+        Services = services;
+    }
+
+    /// <summary>The service collection BlockFlow registers its services into.</summary>
+    public IServiceCollection Services { get; }
+
+    internal string Schema { get; private set; } = DefaultSchema;
+
+    internal string? ProviderName { get; private set; }
+
+    /// <summary>Sets the database schema that holds BlockFlow's tables.</summary>
+    /// <param name="schema">
+    /// 1 to 40 lowercase letters, digits and underscores, starting with a letter or underscore.
+    /// </param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="ArgumentException"><paramref name="schema"/> isn't a valid name.</exception>
+    public BlockFlowBuilder UseSchema(string schema)
+    {
+        Identifier.EnsureValid(schema, nameof(schema));
+        Schema = schema;
+        return this;
+    }
+
+    /// <summary>Registers an entity type for BlockFlow to store.</summary>
+    /// <typeparam name="TEntity">
+    /// The entity type. It needs a key property: one named <c>Id</c> or <c>{TypeName}Id</c>,
+    /// or one marked with <see cref="System.ComponentModel.DataAnnotations.KeyAttribute"/>.
+    /// The key can be a <see cref="Guid"/>, <see cref="long"/> or <see cref="string"/>.
+    /// </typeparam>
+    /// <param name="configure">Optional settings for this entity, such as its table name.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">The type is already registered.</exception>
+    public BlockFlowBuilder AddEntity<TEntity>(Action<EntityBuilder<TEntity>>? configure = null)
+        where TEntity : class
+    {
+        if (_entities.Exists(e => e.ClrType == typeof(TEntity)))
+        {
+            throw new InvalidOperationException(
+                $"Entity type '{typeof(TEntity).FullName}' is already registered with BlockFlow.");
+        }
+
+        var entityBuilder = new EntityBuilder<TEntity>();
+        configure?.Invoke(entityBuilder);
+        _entities.Add(new EntityRegistration(typeof(TEntity), entityBuilder.TableName));
+        return this;
+    }
+
+    /// <summary>Called by provider packages to claim this builder. Only one provider is allowed.</summary>
+    internal void UseProvider(string providerName)
+    {
+        if (ProviderName is not null)
+        {
+            throw new InvalidOperationException(
+                $"BlockFlow is already configured to use {ProviderName}. Only one database provider can be used.");
+        }
+
+        ProviderName = providerName;
+    }
+
+    internal BlockFlowModel BuildModel() => ModelBuilder.Build(Schema, _entities);
+}
