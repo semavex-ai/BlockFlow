@@ -26,6 +26,8 @@ public sealed class BlockFlowBuilder
 
     internal string? ProviderName { get; private set; }
 
+    internal bool HasKeyProvider { get; private set; }
+
     /// <summary>Sets the database schema that holds BlockFlow's tables.</summary>
     /// <param name="schema">
     /// 1 to 40 lowercase letters, digits and underscores, starting with a letter or underscore.
@@ -61,6 +63,48 @@ public sealed class BlockFlowBuilder
         configure?.Invoke(entityBuilder);
         _entities.Add(new EntityRegistration(typeof(TEntity), entityBuilder.TableName));
         return this;
+    }
+
+    /// <summary>
+    /// Sets the key provider that protects BlockFlow's encryption keys. Required once any entity
+    /// type is registered.
+    /// </summary>
+    /// <param name="keyProvider">
+    /// The key provider, for example a <see cref="LocalKeyProvider"/>. BlockFlow doesn't dispose it.
+    /// </param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">A key provider is already set.</exception>
+    public BlockFlowBuilder UseKeyProvider(IBlockFlowKeyProvider keyProvider)
+    {
+        ArgumentNullException.ThrowIfNull(keyProvider);
+        ClaimKeyProvider();
+        Services.AddSingleton(keyProvider);
+        return this;
+    }
+
+    /// <summary>
+    /// Sets the key provider that protects BlockFlow's encryption keys, created from the
+    /// application's services. Required once any entity type is registered.
+    /// </summary>
+    /// <param name="keyProviderFactory">Creates the key provider.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">A key provider is already set.</exception>
+    public BlockFlowBuilder UseKeyProvider(Func<IServiceProvider, IBlockFlowKeyProvider> keyProviderFactory)
+    {
+        ArgumentNullException.ThrowIfNull(keyProviderFactory);
+        ClaimKeyProvider();
+        Services.AddSingleton(keyProviderFactory);
+        return this;
+    }
+
+    private void ClaimKeyProvider()
+    {
+        if (HasKeyProvider)
+        {
+            throw new InvalidOperationException("A key provider is already set. BlockFlow uses one key provider.");
+        }
+
+        HasKeyProvider = true;
     }
 
     /// <summary>Called by provider packages to claim this builder. Only one provider is allowed.</summary>

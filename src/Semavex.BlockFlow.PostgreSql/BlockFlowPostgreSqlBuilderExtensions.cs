@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Semavex.BlockFlow.PostgreSql;
+using Semavex.BlockFlow.Storage;
 
 namespace Semavex.BlockFlow;
 
@@ -79,6 +80,7 @@ public static class BlockFlowPostgreSqlBuilderExtensions
         builder.UseProvider(ProviderName);
         builder.Services.AddSingleton(connectionSourceFactory);
         builder.Services.AddSingleton<IBlockFlowSchema, PostgreSqlSchema>();
+        builder.Services.AddSingleton<IBlockFlowStorage, PostgreSqlStorage>();
         return builder;
     }
 }

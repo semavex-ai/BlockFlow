@@ -7,12 +7,15 @@ public sealed class BlockFlowBuilderTests
 {
     private const string TestProvider = "Test";
 
+    private static readonly LocalKeyProvider KeyProvider = new("test", LocalKeyProvider.GenerateKey());
+
     private static BlockFlowModel BuildModel(Action<BlockFlowBuilder> configure)
     {
         var services = new ServiceCollection();
         services.AddBlockFlow(builder =>
         {
             builder.UseProvider(TestProvider);
+            builder.UseKeyProvider(KeyProvider);
             configure(builder);
         });
 
@@ -224,5 +227,70 @@ public sealed class BlockFlowBuilderTests
 
         var error = Assert.Throws<InvalidOperationException>(() => model.GetEntity(typeof(Payment)));
         Assert.Contains("AddEntity<Payment>()", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Registering_entities_requires_a_key_provider()
+    {
+        var services = new ServiceCollection();
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => services.AddBlockFlow(builder =>
+            {
+                builder.UseProvider(TestProvider);
+                builder.AddEntity<Payment>();
+            }));
+
+        Assert.Contains("UseKeyProvider", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Only_one_key_provider_can_be_configured()
+    {
+        var error = ModelError(builder => builder.UseKeyProvider(_ => KeyProvider));
+
+        Assert.Contains("key provider is already set", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_store_is_registered_once_a_key_provider_is_set()
+    {
+        var services = new ServiceCollection();
+        services.AddBlockFlow(builder =>
+        {
+            builder.UseProvider(TestProvider);
+            builder.UseKeyProvider(KeyProvider).AddEntity<Payment>();
+        });
+
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IBlockFlowStore));
+    }
+
+    [Theory]
+    [InlineData("payment_ledger")]
+    [InlineData("payment_keys")]
+    public void Entity_tables_may_not_collide_with_another_entitys_ledger_or_key_table(string table)
+    {
+        var error = ModelError(builder => builder
+            .AddEntity<Payment>()
+            .AddEntity<Customer>(entity => entity.ToTable(table)));
+
+        Assert.Contains($"'{table}'", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Properties_ignored_by_System_Text_Json_are_not_stored()
+    {
+        var entity = BuildModel(builder => builder.AddEntity<Account>()).GetEntity(typeof(Account));
+
+        Assert.DoesNotContain(entity.Properties, property => property.Name == nameof(Account.Scratch));
+    }
+
+    [Fact]
+    public void Each_entity_has_a_ledger_and_a_key_table()
+    {
+        var entity = BuildModel(builder => builder.AddEntity<Payment>()).GetEntity(typeof(Payment));
+
+        Assert.Equal("payment_ledger", entity.LedgerTableName);
+        Assert.Equal("payment_keys", entity.KeysTableName);
     }
 }

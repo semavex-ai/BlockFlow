@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace Semavex.BlockFlow.Tests;
 
@@ -98,4 +99,28 @@ public sealed class Box<T>
     public Guid Id { get; set; }
 
     public T? Value { get; set; }
+}
+
+public sealed class Account
+{
+    public Guid Id { get; set; }
+
+    [JsonPropertyName("holder")]
+    public string HolderName { get; set; } = "";
+
+    [Encrypted]
+    public string Iban { get; set; } = "";
+
+    [Encrypted]
+    public DateOnly? BirthDate { get; set; }
+
+    public int Balance { get; private set; }
+
+    // Computed from an encrypted property: must never end up in the unencrypted attributes.
+    public string Summary => $"{HolderName} {Iban}";
+
+    [JsonIgnore]
+    public string Scratch { get; set; } = "";
+
+    public void Deposit(int amount) => Balance += amount;
 }
