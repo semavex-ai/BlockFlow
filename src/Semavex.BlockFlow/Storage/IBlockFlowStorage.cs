@@ -27,6 +27,31 @@ internal interface IBlockFlowStorage
     /// table happen one at a time and its ledger sequence has no gaps.
     /// </summary>
     Task<IStorageWriteSession> BeginWriteAsync(EntityModel entity, CancellationToken cancellationToken);
+
+    /// <summary>The last ledger entry, or sequence 0 with the genesis chain value when the ledger is empty.</summary>
+    Task<LedgerHead> ReadHeadAsync(EntityModel entity, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Starts a read-only transaction on one consistent snapshot of an entity's tables, for
+    /// verification. Writes can continue meanwhile; they just aren't seen.
+    /// </summary>
+    Task<IStorageReadSession> BeginReadAsync(EntityModel entity, CancellationToken cancellationToken);
+}
+
+/// <summary>A read-only snapshot of one entity table. Enumerate one stream at a time.</summary>
+internal interface IStorageReadSession : IAsyncDisposable
+{
+    /// <summary>Every ledger entry, in sequence order.</summary>
+    IAsyncEnumerable<LedgerRecord> ReadLedgerAsync(CancellationToken cancellationToken);
+
+    /// <summary>Every ledger entry without its payload, grouped by entity and in version order within each.</summary>
+    IAsyncEnumerable<LedgerEntryInfo> ReadHistoriesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One row per entity key found in any of the entity's tables: its latest ledger entry, current
+    /// state and data key, each missing if absent. In any order.
+    /// </summary>
+    IAsyncEnumerable<EntitySnapshot> ReadSnapshotsAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>A write transaction on one entity table. Disposing without committing rolls back.</summary>
@@ -90,3 +115,14 @@ internal sealed record LedgerHead(long Sequence, byte[] ChainValue);
 
 /// <summary>What a write needs to know about an entity, read inside the write transaction.</summary>
 internal sealed record EntityState(CurrentRecord? Current, int LastVersion, DataKeyRecord? DataKey);
+
+/// <summary>A ledger entry's metadata, without the payload.</summary>
+internal sealed record LedgerEntryInfo(object EntityKey, long Sequence, int Version, ChangeKind Kind, bool HasPayload);
+
+/// <summary>Everything stored about one entity key.</summary>
+internal sealed record EntitySnapshot(
+    object EntityKey,
+    LedgerEntryInfo? Latest,
+    byte[]? LatestPayload,
+    CurrentRecord? Current,
+    DataKeyRecord? DataKey);

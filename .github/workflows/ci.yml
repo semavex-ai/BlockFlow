@@ -29,7 +29,7 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release --no-restore
 
-      # Integration tests start PostgreSQL in Docker through Testcontainers.
+      # Integration tests start PostgreSQL and an S3-compatible server in Docker through Testcontainers.
       - name: Test
         run: dotnet test --configuration Release --no-build
 

@@ -293,4 +293,60 @@ public sealed class BlockFlowBuilderTests
         Assert.Equal("payment_ledger", entity.LedgerTableName);
         Assert.Equal("payment_keys", entity.KeysTableName);
     }
+
+    [Fact]
+    public void An_anchor_registers_the_auditor_and_needs_a_key_provider()
+    {
+        var anchor = new FileSystemAnchor(Path.GetTempPath());
+        var services = new ServiceCollection();
+        services.AddBlockFlow(builder =>
+        {
+            builder.UseProvider(TestProvider);
+            builder.UseKeyProvider(KeyProvider).UseAnchor(anchor);
+        });
+
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IBlockFlowAuditor));
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IBlockFlowAnchor));
+
+        var error = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddBlockFlow(builder =>
+        {
+            builder.UseProvider(TestProvider);
+            builder.UseAnchor(anchor);
+        }));
+        Assert.Contains("UseKeyProvider", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Only_one_anchor_can_be_configured()
+    {
+        var anchor = new FileSystemAnchor(Path.GetTempPath());
+
+        var error = ModelError(builder => builder.UseAnchor(anchor).UseAnchor(_ => anchor));
+
+        Assert.Contains("anchor is already set", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Scheduled_checkpoints_need_an_anchor_and_register_a_hosted_service()
+    {
+        var error = ModelError(builder => builder.CreateCheckpointsEvery(TimeSpan.FromMinutes(15)));
+        Assert.Contains("UseAnchor", error.Message, StringComparison.Ordinal);
+
+        var services = new ServiceCollection();
+        services.AddBlockFlow(builder =>
+        {
+            builder.UseProvider(TestProvider);
+            builder.UseKeyProvider(KeyProvider)
+                .UseAnchor(new FileSystemAnchor(Path.GetTempPath()))
+                .CreateCheckpointsEvery(TimeSpan.FromMinutes(15));
+        });
+
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService));
+    }
+
+    [Fact]
+    public void Checkpoint_intervals_must_be_positive()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => BuildModel(builder => builder.CreateCheckpointsEvery(TimeSpan.Zero)));
+    }
 }

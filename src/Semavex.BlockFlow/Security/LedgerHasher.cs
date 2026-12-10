@@ -1,6 +1,5 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
-using System.Text;
+using static Semavex.BlockFlow.Security.HashEncoding;
 
 namespace Semavex.BlockFlow.Security;
 
@@ -47,18 +46,8 @@ internal static class LedgerHasher
         AppendString(hash, canonicalKey);
         AppendInt32(hash, version);
         AppendInt32(hash, (int)kind);
-        AppendInt64(hash, ToUnixMicroseconds(recordedAt));
-
-        if (payload is null)
-        {
-            AppendInt32(hash, -1);
-        }
-        else
-        {
-            AppendInt32(hash, payload.Length);
-            hash.AppendData(payload);
-        }
-
+        AppendTimestamp(hash, recordedAt);
+        AppendBytes(hash, payload, isNull: payload is null);
         return hash.GetHashAndReset();
     }
 
@@ -73,39 +62,6 @@ internal static class LedgerHasher
         return hmac.GetHashAndReset();
     }
 
-    /// <summary>
-    /// Timestamps are stored with microsecond precision (PostgreSQL's), so they're truncated
-    /// before hashing to make the hash reproducible from what's stored.
-    /// </summary>
-    public static DateTimeOffset TruncateToMicroseconds(DateTimeOffset value)
-    {
-        var ticks = value.UtcTicks;
-        return new DateTimeOffset(ticks - (ticks % TicksPerMicrosecond), TimeSpan.Zero);
-    }
-
-    private const long TicksPerMicrosecond = 10;
-
-    private static long ToUnixMicroseconds(DateTimeOffset value) =>
-        (value.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TicksPerMicrosecond;
-
-    private static void AppendString(IncrementalHash hash, string value)
-    {
-        var bytes = Encoding.UTF8.GetBytes(value);
-        AppendInt32(hash, bytes.Length);
-        hash.AppendData(bytes);
-    }
-
-    private static void AppendInt32(IncrementalHash hash, int value)
-    {
-        Span<byte> buffer = stackalloc byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32BigEndian(buffer, value);
-        hash.AppendData(buffer);
-    }
-
-    private static void AppendInt64(IncrementalHash hash, long value)
-    {
-        Span<byte> buffer = stackalloc byte[sizeof(long)];
-        BinaryPrimitives.WriteInt64BigEndian(buffer, value);
-        hash.AppendData(buffer);
-    }
+    /// <inheritdoc cref="HashEncoding.TruncateToMicroseconds"/>
+    public static DateTimeOffset TruncateToMicroseconds(DateTimeOffset value) => HashEncoding.TruncateToMicroseconds(value);
 }

@@ -10,7 +10,8 @@ public static class BlockFlowServiceCollectionExtensions
 {
     /// <summary>
     /// Adds BlockFlow to the service collection and configures it. Afterwards, resolve
-    /// <see cref="IBlockFlowStore"/> to read and write entities.
+    /// <see cref="IBlockFlowStore"/> to read and write entities, and <see cref="IBlockFlowAuditor"/>
+    /// to verify them.
     /// </summary>
     /// <example>
     /// <code>
@@ -55,6 +56,19 @@ public static class BlockFlowServiceCollectionExtensions
                 "AddBlockFlow(...); to supply master keys yourself, use a LocalKeyProvider.");
         }
 
+        if (builder.HasAnchor && !builder.HasKeyProvider)
+        {
+            throw new InvalidOperationException(
+                "An anchor is configured but no key provider is. Checkpoints are authenticated with BlockFlow's keys: " +
+                "call UseKeyProvider(...) inside AddBlockFlow(...).");
+        }
+
+        if (builder.CheckpointInterval is not null && !builder.HasAnchor)
+        {
+            throw new InvalidOperationException(
+                "CreateCheckpointsEvery(...) needs somewhere to store checkpoints. Call UseAnchor(...) inside AddBlockFlow(...).");
+        }
+
         services.AddSingleton(model);
 
         if (builder.HasKeyProvider)
@@ -62,6 +76,14 @@ public static class BlockFlowServiceCollectionExtensions
             services.TryAddSingleton(TimeProvider.System);
             services.AddSingleton<ChainKeyStore>();
             services.AddSingleton<IBlockFlowStore, BlockFlowStore>();
+            services.AddSingleton<BlockFlowAuditor>();
+            services.AddSingleton<IBlockFlowAuditor>(provider => provider.GetRequiredService<BlockFlowAuditor>());
+        }
+
+        if (builder.CheckpointInterval is { } interval)
+        {
+            services.AddSingleton(new CheckpointSchedule(interval));
+            services.AddHostedService<CheckpointService>();
         }
 
         return services;

@@ -28,6 +28,10 @@ public sealed class BlockFlowBuilder
 
     internal bool HasKeyProvider { get; private set; }
 
+    internal bool HasAnchor { get; private set; }
+
+    internal TimeSpan? CheckpointInterval { get; private set; }
+
     /// <summary>Sets the database schema that holds BlockFlow's tables.</summary>
     /// <param name="schema">
     /// 1 to 40 lowercase letters, digits and underscores, starting with a letter or underscore.
@@ -95,6 +99,64 @@ public sealed class BlockFlowBuilder
         ClaimKeyProvider();
         Services.AddSingleton(keyProviderFactory);
         return this;
+    }
+
+    /// <summary>
+    /// Sets the anchor that stores checkpoints outside the database. With checkpoints, verification
+    /// detects rewrites of history even by someone holding the keys. Requires a key provider.
+    /// </summary>
+    /// <param name="anchor">The anchor, for example an S3 Object Lock anchor. BlockFlow doesn't dispose it.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">An anchor is already set.</exception>
+    public BlockFlowBuilder UseAnchor(IBlockFlowAnchor anchor)
+    {
+        ArgumentNullException.ThrowIfNull(anchor);
+        ClaimAnchor();
+        Services.AddSingleton(anchor);
+        return this;
+    }
+
+    /// <summary>
+    /// Sets the anchor that stores checkpoints outside the database, created from the application's
+    /// services. Requires a key provider.
+    /// </summary>
+    /// <param name="anchorFactory">Creates the anchor.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">An anchor is already set.</exception>
+    public BlockFlowBuilder UseAnchor(Func<IServiceProvider, IBlockFlowAnchor> anchorFactory)
+    {
+        ArgumentNullException.ThrowIfNull(anchorFactory);
+        ClaimAnchor();
+        Services.AddSingleton(anchorFactory);
+        return this;
+    }
+
+    /// <summary>
+    /// Creates a checkpoint in the background on a fixed interval while the application runs,
+    /// skipping intervals in which nothing was written. Requires an anchor and a host that runs
+    /// hosted services, such as ASP.NET Core or the .NET Generic Host.
+    /// </summary>
+    /// <remarks>
+    /// The interval bounds what someone holding the keys could rewrite undetected: only changes made
+    /// since the newest checkpoint. Each application instance creates its own checkpoints.
+    /// </remarks>
+    /// <param name="interval">The time between checkpoints, for example 15 minutes.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public BlockFlowBuilder CreateCheckpointsEvery(TimeSpan interval)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(interval, TimeSpan.FromMilliseconds(1));
+        CheckpointInterval = interval;
+        return this;
+    }
+
+    private void ClaimAnchor()
+    {
+        if (HasAnchor)
+        {
+            throw new InvalidOperationException("An anchor is already set. BlockFlow uses one anchor.");
+        }
+
+        HasAnchor = true;
     }
 
     private void ClaimKeyProvider()

@@ -9,15 +9,25 @@ namespace Semavex.BlockFlow.Security;
 /// stored wrapped by the master key, and cached in memory after the first unwrap.
 /// </summary>
 /// <remarks>
-/// If the stored chain key were deleted, a new one would be created and later entries chained with
-/// it; verification of the earlier entries would then fail, so the deletion doesn't go unnoticed.
+/// If the stored chain key were deleted, writers would create a new one and chain later entries with
+/// it; verification would then report the deletion.
 /// </remarks>
 internal sealed class ChainKeyStore(BlockFlowModel model, IBlockFlowStorage storage, IBlockFlowKeyProvider keyProvider)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private byte[]? _key;
 
-    public async ValueTask<byte[]> GetAsync(CancellationToken cancellationToken)
+    /// <summary>Returns the chain key, creating it if the schema has none yet.</summary>
+    /// <exception cref="DataIntegrityException">The stored chain key can't be decrypted.</exception>
+    public async ValueTask<byte[]> GetAsync(CancellationToken cancellationToken) =>
+        (await LoadAsync(create: true, cancellationToken).ConfigureAwait(false))!;
+
+    /// <summary>Returns the chain key, or <see langword="null"/> if the schema has none.</summary>
+    /// <exception cref="DataIntegrityException">The stored chain key can't be decrypted.</exception>
+    public ValueTask<byte[]?> TryGetExistingAsync(CancellationToken cancellationToken) =>
+        LoadAsync(create: false, cancellationToken);
+
+    private async ValueTask<byte[]?> LoadAsync(bool create, CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _key) is { } cached)
         {
@@ -32,8 +42,16 @@ internal sealed class ChainKeyStore(BlockFlowModel model, IBlockFlowStorage stor
                 return loaded;
             }
 
-            var stored = await storage.ReadChainKeyAsync(cancellationToken).ConfigureAwait(false)
-                ?? await CreateAsync(cancellationToken).ConfigureAwait(false);
+            var stored = await storage.ReadChainKeyAsync(cancellationToken).ConfigureAwait(false);
+            if (stored is null)
+            {
+                if (!create)
+                {
+                    return null;
+                }
+
+                stored = await CreateAsync(cancellationToken).ConfigureAwait(false);
+            }
 
             byte[] key;
             try

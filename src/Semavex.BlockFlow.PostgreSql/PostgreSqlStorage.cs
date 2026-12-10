@@ -1,3 +1,5 @@
+using System.Data;
+using System.Runtime.CompilerServices;
 using Npgsql;
 using NpgsqlTypes;
 using Semavex.BlockFlow.Model;
@@ -92,6 +94,21 @@ internal sealed class PostgreSqlStorage : IBlockFlowStorage
     public Task<IStorageWriteSession> BeginWriteAsync(EntityModel entity, CancellationToken cancellationToken) =>
         TranslateErrors<IStorageWriteSession>(async () =>
             await PostgreSqlWriteSession.BeginAsync(_connectionSource.DataSource, Sql(entity), cancellationToken)
+                .ConfigureAwait(false));
+
+    public Task<LedgerHead> ReadHeadAsync(EntityModel entity, CancellationToken cancellationToken) =>
+        TranslateErrors(async () =>
+        {
+            await using var command = _connectionSource.DataSource.CreateCommand(Sql(entity).SelectHead);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+                ? new LedgerHead(reader.GetInt64(0), reader.GetFieldValue<byte[]>(1))
+                : PostgreSqlEntitySql.EmptyHead();
+        });
+
+    public Task<IStorageReadSession> BeginReadAsync(EntityModel entity, CancellationToken cancellationToken) =>
+        TranslateErrors<IStorageReadSession>(async () =>
+            await PostgreSqlReadSession.BeginAsync(_connectionSource.DataSource, Sql(entity), cancellationToken)
                 .ConfigureAwait(false));
 
     private PostgreSqlEntitySql Sql(EntityModel entity) => _sql[entity.ClrType];
@@ -269,4 +286,88 @@ internal sealed class PostgreSqlWriteSession : IStorageWriteSession
 
     private static NpgsqlParameter Bytes(byte[]? value) =>
         new() { NpgsqlDbType = NpgsqlDbType.Bytea, Value = (object?)value ?? DBNull.Value };
+}
+
+/// <summary>
+/// A read-only transaction on one consistent snapshot (REPEATABLE READ), so verification sees the
+/// tables as they were at one moment while writes continue.
+/// </summary>
+internal sealed class PostgreSqlReadSession : IStorageReadSession
+{
+    private readonly NpgsqlConnection _connection;
+    private readonly NpgsqlTransaction _transaction;
+    private readonly PostgreSqlEntitySql _sql;
+
+    private PostgreSqlReadSession(NpgsqlConnection connection, NpgsqlTransaction transaction, PostgreSqlEntitySql sql)
+    {
+        _connection = connection;
+        _transaction = transaction;
+        _sql = sql;
+    }
+
+    public static async Task<PostgreSqlReadSession> BeginAsync(
+        NpgsqlDataSource dataSource,
+        PostgreSqlEntitySql sql,
+        CancellationToken cancellationToken)
+    {
+        var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            await using (var command = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction))
+            {
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return new PostgreSqlReadSession(connection, transaction, sql);
+        }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public IAsyncEnumerable<LedgerRecord> ReadLedgerAsync(CancellationToken cancellationToken) =>
+        ReadAsync(_sql.SelectAllLedger, PostgreSqlEntitySql.ReadLedgerWithKey, cancellationToken);
+
+    public IAsyncEnumerable<LedgerEntryInfo> ReadHistoriesAsync(CancellationToken cancellationToken) =>
+        ReadAsync(_sql.SelectHistories, PostgreSqlEntitySql.ReadHistory, cancellationToken);
+
+    public IAsyncEnumerable<EntitySnapshot> ReadSnapshotsAsync(CancellationToken cancellationToken) =>
+        ReadAsync(_sql.SelectSnapshots, PostgreSqlEntitySql.ReadSnapshot, cancellationToken);
+
+    public async ValueTask DisposeAsync()
+    {
+        await _transaction.DisposeAsync().ConfigureAwait(false);
+        await _connection.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private async IAsyncEnumerable<T> ReadAsync<T>(
+        string sql,
+        Func<NpgsqlDataReader, T> read,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(sql, _connection, _transaction);
+
+        NpgsqlDataReader reader;
+        try
+        {
+            reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UndefinedTable)
+        {
+            throw PostgreSqlStorage.MissingTables(_sql.Schema, exception);
+        }
+
+        await using (reader.ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                yield return read(reader);
+            }
+        }
+    }
 }
