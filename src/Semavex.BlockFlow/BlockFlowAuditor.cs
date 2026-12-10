@@ -113,7 +113,8 @@ internal sealed partial class BlockFlowAuditor : IBlockFlowAuditor
         byte[]? chainKey = null;
         try
         {
-            chainKey = await _chainKeys.TryGetExistingAsync(cancellationToken).ConfigureAwait(false);
+            // The stored key, not the one this process cached: it may have been deleted or replaced since.
+            chainKey = await _chainKeys.ReadStoredAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (DataIntegrityException exception)
         {
