@@ -6,7 +6,7 @@ BlockFlow is a security library, so we take reports seriously and are grateful f
 
 | Version | Supported |
 |---|---|
-| `Semavex.BlockFlow` 2.x (in development) | Yes |
+| `Semavex.BlockFlow` 2.x (preview) | Yes. Fixes ship in the next release. |
 | `BlockFlow.Core` 1.x | No. Discontinued; please move to 2.x. |
 
 ## Reporting a vulnerability
@@ -36,5 +36,5 @@ Anything that breaks BlockFlow's security guarantees, for example:
 - SQL injection or other ways to run unintended database commands through BlockFlow.
 
 Problems that require an attacker to already control your application process or its keys are
-generally outside what BlockFlow can protect against; the threat model (coming with 2.0) spells
-this out.
+generally outside what BlockFlow can protect against; the [threat model](docs/threat-model.md)
+spells this out.
