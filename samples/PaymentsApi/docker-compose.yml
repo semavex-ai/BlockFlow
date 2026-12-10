@@ -1,0 +1,15 @@
+# PostgreSQL for the sample. Start it with: docker compose up -d
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments # for local development only
+    ports:
+      - "55432:5432" # an uncommon port, so it doesn't clash with a local PostgreSQL
+    volumes:
+      - payments-data:/var/lib/postgresql
+
+volumes:
+  payments-data:

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Semavex.BlockFlow.Model;
 using Semavex.BlockFlow.Security;
+using Semavex.BlockFlow.Serialization;
 
 namespace Semavex.BlockFlow;
 
@@ -75,6 +76,7 @@ public static class BlockFlowServiceCollectionExtensions
         {
             services.TryAddSingleton(TimeProvider.System);
             services.AddSingleton<ChainKeyStore>();
+            services.AddSingleton<EntitySerializer>();
             services.AddSingleton<IBlockFlowStore, BlockFlowStore>();
             services.AddSingleton<BlockFlowAuditor>();
             services.AddSingleton<IBlockFlowAuditor>(provider => provider.GetRequiredService<BlockFlowAuditor>());

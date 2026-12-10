@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Semavex.BlockFlow.Model;
 
@@ -23,6 +24,10 @@ internal sealed class EntitySerializer
 {
     private readonly JsonSerializerOptions _options;
 
+    // Enums whose property has [JsonConverter(typeof(JsonStringEnumConverter))] are written as names;
+    // encoding a query value with these options produces the same name.
+    private readonly Lazy<JsonSerializerOptions> _stringEnumOptions;
+
     public EntitySerializer(BlockFlowModel model)
     {
         var storedProperties = model.Entities.ToDictionary(
@@ -36,6 +41,9 @@ internal sealed class EntitySerializer
                 Modifiers = { typeInfo => KeepModeledProperties(typeInfo, storedProperties) },
             },
         };
+
+        _stringEnumOptions = new Lazy<JsonSerializerOptions>(() =>
+            new JsonSerializerOptions(_options) { Converters = { new JsonStringEnumConverter() } });
     }
 
     public SerializedEntity Serialize(EntityModel entity, object instance)
@@ -68,7 +76,7 @@ internal sealed class EntitySerializer
     }
 
     /// <summary>Rebuilds an entity from its current-state row.</summary>
-    public object Materialize(EntityModel entity, object key, string attributes, byte[]? secrets)
+    public object Materialize(EntityModel entity, object key, int version, string attributes, byte[]? secrets)
     {
         var json = JsonNode.Parse(attributes)?.AsObject()
             ?? throw new DataIntegrityException($"Stored attributes of {entity.ClrType.Name} '{key}' aren't a JSON object.");
@@ -90,17 +98,35 @@ internal sealed class EntitySerializer
             ?? throw new DataIntegrityException($"Stored data of {entity.ClrType.Name} '{key}' deserialized to null.");
 
         entity.Key.Property.SetValue(instance, key);
+        entity.SetVersion(instance, version);
         return instance;
     }
 
     /// <summary>Rebuilds an entity from a decrypted ledger payload.</summary>
-    public object Deserialize(EntityModel entity, object key, byte[] payload)
+    public object Deserialize(EntityModel entity, object key, int version, byte[] payload)
     {
         var instance = JsonSerializer.Deserialize(payload, entity.ClrType, _options)
             ?? throw new DataIntegrityException($"A ledger entry of {entity.ClrType.Name} '{key}' deserialized to null.");
 
         entity.Key.Property.SetValue(instance, key);
+        entity.SetVersion(instance, version);
         return instance;
+    }
+
+    /// <summary>
+    /// The JSON string a property's value is stored as, for comparing it in queries: a GUID's
+    /// lowercase form, an enum's name, a date's ISO form.
+    /// </summary>
+    public string EncodeText(PropertyModel property, object value)
+    {
+        var type = Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType;
+        var options = type.IsEnum ? _stringEnumOptions.Value : _options;
+
+        var element = JsonSerializer.SerializeToElement(value, type, options);
+        return element.ValueKind == JsonValueKind.String
+            ? element.GetString()!
+            : throw new NotSupportedException(
+                $"{property.Property.DeclaringType?.Name}.{property.Name} isn't stored as a JSON string, so it can't be compared as text.");
     }
 
     private static void KeepModeledProperties(

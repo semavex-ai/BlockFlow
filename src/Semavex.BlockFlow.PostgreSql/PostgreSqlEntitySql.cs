@@ -16,6 +16,7 @@ internal sealed class PostgreSqlEntitySql
         var keys = Table(schema, entity.KeysTableName);
 
         Schema = schema;
+        EntityName = entity.ClrType.Name;
         LockKey = LedgerLockKey(schema, entity.TableName);
 
         SelectCurrent = $"SELECT version, attributes::text, secrets, ledger_seq, updated_at FROM {current} WHERE entity_key = $1";
@@ -69,6 +70,8 @@ internal sealed class PostgreSqlEntitySql
     }
 
     public string Schema { get; }
+
+    public string EntityName { get; }
 
     public long LockKey { get; }
 

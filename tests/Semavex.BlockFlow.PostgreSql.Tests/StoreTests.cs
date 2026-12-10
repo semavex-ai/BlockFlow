@@ -489,7 +489,8 @@ public sealed class StoreTests(PostgresFixture postgres)
             reader => reader.GetString(0),
             Ct);
 
-        Assert.Contains("patient_ix_Clinic", indexes);
+        // The name ends in a hash of the indexed expression, so a property whose type changes gets a new index.
+        Assert.Single(indexes, name => System.Text.RegularExpressions.Regex.IsMatch(name, "^patient_ix_Clinic_[0-9a-f]{8}$"));
         var longName = Assert.Single(indexes, name => name.StartsWith("long_index_name_ix_", StringComparison.Ordinal));
         Assert.Equal("long_index_name_ix_".Length + 8, longName.Length);
     }

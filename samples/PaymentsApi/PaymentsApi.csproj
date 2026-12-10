@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <UserSecretsId>semavex-blockflow-payments-sample</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- In your own app: dotnet add package Semavex.BlockFlow.PostgreSql -->
+    <ProjectReference Include="..\..\src\Semavex.BlockFlow.PostgreSql\Semavex.BlockFlow.PostgreSql.csproj" />
+  </ItemGroup>
+
+</Project>

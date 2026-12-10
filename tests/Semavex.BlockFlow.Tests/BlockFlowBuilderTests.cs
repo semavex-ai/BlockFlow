@@ -191,6 +191,52 @@ public sealed class BlockFlowBuilderTests
     }
 
     [Fact]
+    public void Indexed_properties_must_be_a_type_queries_can_compare()
+    {
+        var error = ModelError(builder => builder.AddEntity<IndexedBytes>());
+
+        Assert.Contains("can't be queried", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_version_property_is_kept_apart_from_the_stored_properties()
+    {
+        var entity = BuildModel(builder => builder.AddEntity<Shipment>()).GetEntity(typeof(Shipment));
+
+        Assert.Equal(nameof(Shipment.Version), entity.VersionProperty?.Name);
+        Assert.DoesNotContain(entity.Properties, property => property.Name == nameof(Shipment.Version));
+
+        var shipment = new Shipment { Version = 4 };
+        Assert.Equal(4, entity.GetExpectedVersion(shipment));
+        entity.SetVersion(shipment, 5);
+        Assert.Equal(5, shipment.Version);
+    }
+
+    [Fact]
+    public void Entities_without_a_version_property_have_no_expected_version()
+    {
+        var entity = BuildModel(builder => builder.AddEntity<Payment>()).GetEntity(typeof(Payment));
+
+        Assert.Null(entity.VersionProperty);
+        Assert.Null(entity.GetExpectedVersion(new Payment()));
+        entity.SetVersion(new Payment(), 3); // nothing to set
+    }
+
+    [Fact]
+    public void An_entity_has_at_most_one_version_property()
+    {
+        ModelError(builder => builder.AddEntity<TwoVersions>());
+    }
+
+    [Fact]
+    public void The_version_property_must_be_a_settable_int_that_isnt_indexed()
+    {
+        ModelError(builder => builder.AddEntity<LongVersion>());
+        ModelError(builder => builder.AddEntity<ReadOnlyVersion>());
+        ModelError(builder => builder.AddEntity<IndexedVersion>());
+    }
+
+    [Fact]
     public void Abstract_entity_types_throw()
     {
         ModelError(builder => builder.AddEntity<AbstractEntity>());

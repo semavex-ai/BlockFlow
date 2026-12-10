@@ -17,11 +17,14 @@ Tamper-evident, encrypted data history for .NET and PostgreSQL, with erasure tha
 - **Erasure without breaking the chain.** Destroying a record's key makes its data permanently
   unreadable, while the history still verifies.
 - **Verification reports.** One call checks every table and reports exactly what was changed, and where.
-- **Queryable.** Unencrypted fields stay queryable, and `[Indexed]` ones get a database index.
+- **Queryable.** Filter, sort and page by unencrypted fields in the database; `[Indexed]` ones get an
+  index that queries use.
+- **Fits into your application.** Optimistic concurrency with a `[Version]` property, and writes that
+  join your own database transactions.
 
-**Built so far:** configuration, encrypted storage with per-entity keys, the hash chain, history,
-erasure, verification and checkpoints in S3 Object Lock. Querying by unencrypted fields is the next
-milestone.
+**Built so far:** everything above, a [sample application](samples/PaymentsApi) and a
+[threat model](docs/threat-model.md). What's left before 2.0 is the release itself: packaging,
+publishing to NuGet and final documentation.
 
 ## Packages
 
@@ -76,6 +79,96 @@ If your team applies database changes itself, get the SQL from
 
 Create a master key with `LocalKeyProvider.GenerateKey()`. To keep master keys in a key management
 service instead, implement `IBlockFlowKeyProvider`.
+
+The [Payments API sample](samples/PaymentsApi) puts all of this together in an ASP.NET Core API,
+including the features below.
+
+## Queries
+
+Queries run in the database, over each entity's current state:
+
+```csharp
+var page = await store.Query<Payment>()
+    .Where(payment => payment.AccountId == accountId && payment.Amount >= 100)
+    .OrderByDescending(payment => payment.CreatedAt)
+    .Skip(50)
+    .Take(25)
+    .ToListAsync();
+
+var large = await store.Query<Payment>().Where(payment => payment.Amount >= 10_000).CountAsync();
+```
+
+They can filter and sort by the key, the `[Version]` property and unencrypted properties that are
+strings, characters, GUIDs, booleans, numbers, enums, dates or times, including their nullable forms.
+Filters support `==`, `!=`, `&&`, `||`, `!`, null checks, `values.Contains(payment.Property)` and,
+except on text, GUIDs and enums stored as names, `<`, `<=`, `>` and `>=`. Anything else throws
+`NotSupportedException` as soon as you call `Where`, rather than running a different query.
+
+- **Results match C#.** Comparisons with null behave as they would in memory: `payment.Note != "x"`
+  includes payments without a note, and `payment.Fee > 5` excludes them.
+- **`[Indexed]` properties get an index on exactly the expression queries use.** Indexes follow the
+  model: if a property's type changes or it loses `[Indexed]`, `EnsureBlockFlowSchemaAsync`
+  replaces or drops its index.
+- **Dates and times compare as instants**, to the microsecond. A `DateTime` without a time zone is
+  read as UTC.
+- **Text sorts by the database's collation.** Nulls come last when ascending. Ties are broken by key,
+  so pages are stable.
+- **`[Encrypted]` properties can't be queried**: the database only holds their ciphertext. Results are
+  decrypted like `FindAsync`, which unwraps one data key per entity, so page large results.
+
+Like reads, queries trust the unencrypted properties stored in the database. Verification detects
+if they were changed.
+
+## Concurrency
+
+Add an `int` property marked `[Version]` to an entity, and updates check that nobody changed it since
+you read it:
+
+```csharp
+public sealed class Payment
+{
+    public Guid Id { get; set; }
+
+    [Version]
+    public int Version { get; set; }
+
+    // ...
+}
+
+var payment = await store.FindAsync<Payment>(id);   // payment.Version is 3
+payment.Status = PaymentStatus.Settled;
+await store.UpdateAsync(payment);                   // throws ConcurrencyConflictException if it's no longer at 3
+```
+
+BlockFlow sets the property on every read and write. It's the entity's version in the ledger, so it
+isn't stored with its data. `DeleteAsync(key, expectedVersion)` checks it for deletions. In an HTTP
+API it makes a natural ETag: the sample answers `412 Precondition Failed` when `If-Match` is stale.
+Without a `[Version]` property, the last write wins.
+
+## Transactions
+
+BlockFlow's writes can join your own transaction, so they commit or roll back together with your
+changes:
+
+```csharp
+await using var connection = await dataSource.OpenConnectionAsync();
+await using var transaction = await connection.BeginTransactionAsync();
+
+await store.WithTransaction(transaction).UpdateAsync(payment);
+await AddToBalanceAsync(transaction, payment.AccountId, payment.Amount); // your own SQL
+
+await transaction.CommitAsync();
+```
+
+- **BlockFlow never commits or rolls back your transaction.** If one of its writes fails, it undoes
+  just that write, so the transaction stays usable.
+- **Reads and queries through the returned store see the transaction's uncommitted changes.**
+- **The transaction must be on BlockFlow's database, at the default READ COMMITTED isolation level.**
+  Writes in stricter transactions are refused.
+- **Keep these transactions short.** Writes to an entity type take turns, and a write holds its
+  turn until your transaction ends.
+
+With Entity Framework Core, pass `context.Database.CurrentTransaction.GetDbTransaction()`.
 
 ## How data is stored
 
@@ -190,8 +283,8 @@ dotnet test
 
 ## Security
 
-To report a vulnerability, see [SECURITY.md](SECURITY.md). A threat model describing exactly what
-BlockFlow protects against, and what it doesn't, will ship with 2.0.
+The [threat model](docs/threat-model.md) describes exactly what BlockFlow protects against, and
+what it doesn't. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Version 1
 
