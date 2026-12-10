@@ -301,6 +301,9 @@ dotnet test
 The [threat model](https://github.com/semavex-ai/BlockFlow/blob/main/docs/threat-model.md) describes exactly what BlockFlow protects against, and
 what it doesn't. To report a vulnerability, see [SECURITY.md](https://github.com/semavex-ai/BlockFlow/blob/main/SECURITY.md).
 
+Version 2.0 is open for external security review. If you'd like to review it, start with the
+[review brief](https://github.com/semavex-ai/BlockFlow/blob/main/docs/security-review.md).
+
 ## Version 1
 
 The original `BlockFlow.Core` 1.x package is discontinued and won't receive fixes. Version 2 is a
