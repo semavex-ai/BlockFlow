@@ -4,9 +4,8 @@
   </PropertyGroup>
 
   <!--
-    Shipped packages reference the oldest versions that support every target framework,
-    so apps on .NET 8 aren't forced onto newer major versions. Keep Microsoft.Extensions.*
-    and Npgsql on 10.x.
+    Shipped packages reference the oldest versions that support .NET 10, so apps aren't
+    forced onto newer major versions. Keep Microsoft.Extensions.* and Npgsql on 10.x.
   -->
   <ItemGroup Label="Library dependencies">
     <PackageVersion Include="AWSSDK.S3" Version="4.1.4.2" />
