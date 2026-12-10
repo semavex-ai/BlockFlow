@@ -8,7 +8,7 @@ break, and where each one lives in the code. The claims themselves are in the
 
 | | |
 |---|---|
-| Version | `2.0.0-preview.1`, tag [`v2.0.0-preview.1`](https://github.com/semavex-ai/BlockFlow/tree/v2.0.0-preview.1). Later commits on `main` don't change the library's code until this brief says otherwise. |
+| Version | `2.0.0-preview.1`, tag [`v2.0.0-preview.1`](https://github.com/semavex-ai/BlockFlow/tree/v2.0.0-preview.1). Since then, `main` has one code change: the fix for question 10 ([#8](https://github.com/semavex-ai/BlockFlow/pull/8)). You can review either. |
 | Packages | `Semavex.BlockFlow` (core), `Semavex.BlockFlow.PostgreSql`, `Semavex.BlockFlow.Anchors.S3` |
 | Language | C# on .NET 10 |
 | Cryptography | .NET's `System.Security.Cryptography` only: `AesGcm`, `HMACSHA256`, SHA-256 and `RandomNumberGenerator`. No third-party cryptography. |
@@ -80,12 +80,13 @@ accept. They're a starting point, not a limit.
 
 ### Verification and checkpoints
 
-10. **The cached chain key (known issue).** A process keeps the chain key in memory once it has
-    loaded it, and its verification uses that copy rather than the stored one. So when verification
-    runs inside a long-running application, it doesn't report a deleted or modified chain key until
-    the application restarts. Verification from a fresh process does, and that's what the tests
-    do. The likely fix is for verification to always read the stored key. Is anything else
-    affected?
+10. **The cached chain key (fixed on `main`).** In `2.0.0-preview.1`, a process keeps the chain key
+    in memory once it has loaded it, and its verification uses that copy rather than the stored one.
+    So when verification runs inside a long-running application, it doesn't report a deleted,
+    modified or replaced chain key until the application restarts. [#8](https://github.com/semavex-ai/BlockFlow/pull/8)
+    fixes it on `main`: verification now reads the stored key every time, and unwraps it again only
+    when it has changed. Writers and checkpoint creation still use the cached key. Is anything else
+    affected by that cache?
 11. **A deleted chain key.** If A2 deletes the stored chain key, the next write by a process that
     hasn't loaded it creates a new one. From then on, earlier entries fail the chain check and every
     earlier checkpoint fails authentication. Verification reports all of this, but it ignores those
