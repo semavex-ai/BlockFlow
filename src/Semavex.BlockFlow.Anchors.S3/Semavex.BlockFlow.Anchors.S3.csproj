@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Stores Semavex.BlockFlow checkpoints in Amazon S3 with Object Lock, so nobody, database administrators included, can change or delete them before their retention ends.</Description>
+    <PackageTags>$(PackageTags);s3;aws;object-lock;worm</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Semavex.BlockFlow\Semavex.BlockFlow.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" />
+  </ItemGroup>
+
+</Project>
