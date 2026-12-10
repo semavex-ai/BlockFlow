@@ -15,6 +15,9 @@ public sealed class EntitySerializerTests
 
     private static readonly EntitySerializer Serializer = new(Model);
 
+    private static readonly BlockFlowModel ShipmentModel = ModelBuilder.Build(
+        "blockflow", [new EntityRegistration(typeof(Shipment), null)]);
+
     private static Account NewAccount()
     {
         var account = new Account
@@ -82,7 +85,7 @@ public sealed class EntitySerializerTests
         var account = NewAccount();
         var serialized = Serializer.Serialize(AccountModel, account);
 
-        var restored = (Account)Serializer.Materialize(AccountModel, account.Id, serialized.Attributes, serialized.Secrets);
+        var restored = (Account)Serializer.Materialize(AccountModel, account.Id, 1, serialized.Attributes, serialized.Secrets);
 
         AssertSameAccount(account, restored);
     }
@@ -93,7 +96,7 @@ public sealed class EntitySerializerTests
         var account = NewAccount();
         var serialized = Serializer.Serialize(AccountModel, account);
 
-        var restored = (Account)Serializer.Deserialize(AccountModel, account.Id, serialized.Payload);
+        var restored = (Account)Serializer.Deserialize(AccountModel, account.Id, 1, serialized.Payload);
 
         AssertSameAccount(account, restored);
     }
@@ -117,5 +120,20 @@ public sealed class EntitySerializerTests
         Assert.Equal(expected.BirthDate, actual.BirthDate);
         Assert.Equal(expected.Balance, actual.Balance); // private setter
         Assert.Equal("", actual.Scratch);
+    }
+
+    [Fact]
+    public void The_version_is_set_on_read_and_never_stored_with_the_data()
+    {
+        var serializer = new EntitySerializer(ShipmentModel);
+        var entity = ShipmentModel.GetEntity(typeof(Shipment));
+        var shipment = new Shipment { Id = 9, Version = 7, Sender = "alice", Grade = 'A', Recipient = "Bob" };
+
+        var serialized = serializer.Serialize(entity, shipment);
+
+        Assert.False(Parse(serialized.Attributes).ContainsKey("Version"));
+        Assert.False(Parse(serialized.Payload).ContainsKey("Version"));
+        Assert.Equal(3, ((Shipment)serializer.Materialize(entity, 9L, 3, serialized.Attributes, serialized.Secrets)).Version);
+        Assert.Equal(2, ((Shipment)serializer.Deserialize(entity, 9L, 2, serialized.Payload)).Version);
     }
 }

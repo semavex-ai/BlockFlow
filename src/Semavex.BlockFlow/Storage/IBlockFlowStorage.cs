@@ -33,9 +33,23 @@ internal interface IBlockFlowStorage
 
     /// <summary>
     /// Starts a read-only transaction on one consistent snapshot of an entity's tables, for
-    /// verification. Writes can continue meanwhile; they just aren't seen.
+    /// verification. Writes can continue meanwhile; they just aren't seen. Never joins a transaction.
     /// </summary>
     Task<IStorageReadSession> BeginReadAsync(EntityModel entity, CancellationToken cancellationToken);
+
+    /// <summary>The current states matching a query, in its order, with their data keys when needed.</summary>
+    Task<IReadOnlyList<QueryRow>> QueryAsync(EntityModel entity, QuerySpec query, CancellationToken cancellationToken);
+
+    /// <summary>How many current states a query matches, within its page.</summary>
+    Task<long> CountAsync(EntityModel entity, QuerySpec query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Storage that reads and writes inside the application's transaction. Its write sessions don't
+    /// commit: they undo their own changes if they fail, and otherwise leave the transaction to the
+    /// caller. Chain keys are still read and created outside it.
+    /// </summary>
+    /// <exception cref="ArgumentException">The transaction isn't one of this provider's.</exception>
+    IBlockFlowStorage WithTransaction(System.Data.Common.DbTransaction transaction);
 }
 
 /// <summary>A read-only snapshot of one entity table. Enumerate one stream at a time.</summary>
@@ -74,6 +88,7 @@ internal interface IStorageWriteSession : IAsyncDisposable
     /// <summary>Destroys the wrapped data key, keeping a record of when.</summary>
     Task EraseDataKeyAsync(object key, DateTimeOffset erasedAt, CancellationToken cancellationToken);
 
+    /// <summary>Commits the transaction, or, in a joined transaction, keeps the session's changes in it.</summary>
     Task CommitAsync(CancellationToken cancellationToken);
 }
 

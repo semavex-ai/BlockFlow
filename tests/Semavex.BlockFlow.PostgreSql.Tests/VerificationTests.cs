@@ -105,6 +105,20 @@ public sealed class VerificationTests(PostgresFixture postgres) : IDisposable
     }
 
     [Fact]
+    public async Task Reports_can_be_written_as_json_for_logs_and_apis()
+    {
+        await using var services = await StartAsync();
+        await SeedAsync(services.GetRequiredService<IBlockFlowStore>());
+        await BypassTriggersAsync($"UPDATE {Ledger} SET payload = set_byte(payload, 30, get_byte(payload, 30) # 1) WHERE seq = 3");
+
+        var json = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(await VerifyAsync()))!;
+
+        Assert.False(json["IsValid"]!.GetValue<bool>());
+        Assert.Equal("patient", json["Tables"]![0]!["Table"]!.GetValue<string>());
+        Assert.Equal(3, json["Findings"]![0]!["Sequence"]!.GetValue<long>());
+    }
+
+    [Fact]
     public async Task A_modified_newest_entry_is_also_reported_as_unreadable()
     {
         await using var services = await StartAsync();

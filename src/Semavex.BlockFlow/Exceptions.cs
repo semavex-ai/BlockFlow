@@ -77,6 +77,34 @@ public sealed class EntityErasedException : EntityException
 }
 
 /// <summary>
+/// The entity was changed after the version the caller read, so the caller's change would overwrite
+/// someone else's. Read the entity again and retry, or report the conflict.
+/// </summary>
+public sealed class ConcurrencyConflictException : EntityException
+{
+    /// <summary>Creates the exception.</summary>
+    /// <param name="entityType">The entity type.</param>
+    /// <param name="key">The entity's key.</param>
+    /// <param name="expectedVersion">The version the caller read.</param>
+    /// <param name="actualVersion">The entity's current version.</param>
+    public ConcurrencyConflictException(Type entityType, object key, int expectedVersion, int actualVersion)
+        : base(
+            entityType,
+            key,
+            $"The {entityType.Name} with key '{key}' was changed by someone else: it's at version {actualVersion}, not {expectedVersion}.")
+    {
+        ExpectedVersion = expectedVersion;
+        ActualVersion = actualVersion;
+    }
+
+    /// <summary>The version the caller read.</summary>
+    public int ExpectedVersion { get; }
+
+    /// <summary>The entity's current version.</summary>
+    public int ActualVersion { get; }
+}
+
+/// <summary>
 /// Stored data failed authentication: it was modified outside BlockFlow, or the key used to read it
 /// is wrong. Treat this as possible tampering.
 /// </summary>

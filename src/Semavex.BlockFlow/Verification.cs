@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Semavex.BlockFlow;
 
 /// <summary>
@@ -91,14 +93,14 @@ public sealed class VerificationReport
 }
 
 /// <summary>The results for one entity table.</summary>
-/// <param name="EntityType">The entity type.</param>
+/// <param name="EntityType">The entity type. Not written to JSON, where <paramref name="Table"/> identifies it.</param>
 /// <param name="Table">The entity table.</param>
 /// <param name="LedgerEntries">The number of ledger entries checked.</param>
 /// <param name="Entities">The number of distinct entities in the ledger.</param>
 /// <param name="CheckpointEntriesMatched">How many checkpoint entries for this table matched the ledger.</param>
 /// <param name="UnlistedFindings">Findings beyond <see cref="VerificationOptions.MaxFindingsPerTable"/>, counted but not listed.</param>
 public sealed record TableVerification(
-    Type EntityType,
+    [property: JsonIgnore] Type EntityType,
     string Table,
     long LedgerEntries,
     long Entities,

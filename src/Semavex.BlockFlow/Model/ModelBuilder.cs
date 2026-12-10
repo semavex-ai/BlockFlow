@@ -52,8 +52,10 @@ internal static class ModelBuilder
         }
 
         var tableName = ResolveTableName(registration);
+        var version = FindVersion(type);
 
         var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(property => property != version?.Property)
             .Where(property =>
                 property.GetIndexParameters().Length == 0 &&
                 property.GetMethod is { IsPublic: true } &&
@@ -74,8 +76,50 @@ internal static class ModelBuilder
                 $"'{type.Name}.{conflict.Name}' is marked both [Encrypted] and [Indexed]. Encrypted values can't be indexed.");
         }
 
+        var unqueryable = properties.Find(property => property.IsIndexed && property.QueryKind == QueryKind.None);
+        if (unqueryable is not null)
+        {
+            throw new InvalidOperationException(
+                $"'{type.Name}.{unqueryable.Name}' is marked [Indexed], but its type, {unqueryable.ClrType.Name}, can't be queried. " +
+                "Index strings, GUIDs, numbers, booleans, enums, dates or times.");
+        }
+
         properties.Remove(key);
-        return new EntityModel(type, tableName, key, properties);
+        return new EntityModel(type, tableName, key, properties, version);
+    }
+
+    private static PropertyModel? FindVersion(Type type)
+    {
+        var marked = type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Where(property => property.IsDefined(typeof(VersionAttribute), inherit: true))
+            .ToList();
+
+        if (marked.Count == 0)
+        {
+            return null;
+        }
+
+        if (marked.Count > 1)
+        {
+            throw new InvalidOperationException($"'{type.FullName}' has more than one [Version] property.");
+        }
+
+        var property = marked[0];
+        if (property.PropertyType != typeof(int) || property.GetMethod is not { IsPublic: true } || property.SetMethod is null)
+        {
+            throw new InvalidOperationException(
+                $"[Version] property '{type.Name}.{property.Name}' must be a public int with a setter, which BlockFlow sets on every read and write.");
+        }
+
+        if (property.IsDefined(typeof(EncryptedAttribute), inherit: true) ||
+            property.IsDefined(typeof(IndexedAttribute), inherit: true) ||
+            property.IsDefined(typeof(KeyAttribute), inherit: true))
+        {
+            throw new InvalidOperationException(
+                $"[Version] property '{type.Name}.{property.Name}' can't also be [Key], [Encrypted] or [Indexed].");
+        }
+
+        return new PropertyModel(property, isEncrypted: false, isIndexed: false);
     }
 
     private static string ResolveTableName(EntityRegistration registration)

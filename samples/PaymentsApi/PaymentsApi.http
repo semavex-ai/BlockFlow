@@ -1,0 +1,47 @@
+# Requests for Visual Studio, Rider or VS Code's REST Client. Run them in order and replace the ids.
+@api = http://localhost:5080
+
+### Create a payer. Name and IBAN are [Encrypted].
+POST {{api}}/payers
+Content-Type: application/json
+
+{ "name": "Ada Lovelace", "iban": "GB82WEST12345698765432" }
+
+### Create a payment for that payer.
+POST {{api}}/payments
+Content-Type: application/json
+
+{ "accountId": "acc-1", "payerId": "<payer id>", "amount": 120.50, "currency": "EUR", "reference": "Invoice 7" }
+
+### Get it. The ETag header is its version.
+GET {{api}}/payments/<payment id>
+
+### Settle it, crediting the account in the same transaction. Send the ETag you got.
+POST {{api}}/payments/<payment id>/settle
+If-Match: "1"
+
+### Settle it again with the same, now stale, ETag: 412 Precondition Failed.
+POST {{api}}/payments/<payment id>/settle
+If-Match: "1"
+
+### Refund it, debiting the account.
+POST {{api}}/payments/<payment id>/refund
+If-Match: "2"
+
+### Query: filters run in PostgreSQL, on [Indexed] properties.
+GET {{api}}/payments?accountId=acc-1&status=Refunded&page=1&pageSize=20
+
+### The account's balance, kept in the application's own table.
+GET {{api}}/accounts/acc-1
+
+### Every version of the payment, oldest first.
+GET {{api}}/payments/<payment id>/history
+
+### Erase the payer: their name and IBAN become unreadable everywhere, and the ledger still verifies.
+DELETE {{api}}/payers/<payer id>
+
+### Create a checkpoint now (one is also created every 5 minutes).
+POST {{api}}/audit/checkpoints
+
+### Verify everything.
+GET {{api}}/audit

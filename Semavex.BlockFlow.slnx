@@ -4,6 +4,9 @@
     <Project Path="src/Semavex.BlockFlow.PostgreSql/Semavex.BlockFlow.PostgreSql.csproj" />
     <Project Path="src/Semavex.BlockFlow/Semavex.BlockFlow.csproj" />
   </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/PaymentsApi/PaymentsApi.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Semavex.BlockFlow.Anchors.S3.Tests/Semavex.BlockFlow.Anchors.S3.Tests.csproj" />
     <Project Path="tests/Semavex.BlockFlow.PostgreSql.Tests/Semavex.BlockFlow.PostgreSql.Tests.csproj" />

@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using Semavex.BlockFlow.Model;
+using Semavex.BlockFlow.Querying;
 using Semavex.BlockFlow.Security;
 using Semavex.BlockFlow.Serialization;
 using Semavex.BlockFlow.Storage;
@@ -22,11 +24,10 @@ internal sealed class BlockFlowStore(
     IBlockFlowStorage storage,
     IBlockFlowKeyProvider keyProvider,
     ChainKeyStore chainKeys,
-    TimeProvider timeProvider) : IBlockFlowStore
+    TimeProvider timeProvider,
+    EntitySerializer serializer) : IBlockFlowStore
 {
     private const int DataKeySize = AeadCipher.KeySize;
-
-    private readonly EntitySerializer _serializer = new(model);
 
     public async Task<ChangeReceipt> InsertAsync<TEntity>(TEntity entity, CancellationToken cancellationToken = default)
         where TEntity : class
@@ -35,7 +36,7 @@ internal sealed class BlockFlowStore(
 
         var entityModel = model.GetEntity(typeof(TEntity));
         var key = entityModel.GetKey(entity);
-        var serialized = _serializer.Serialize(entityModel, entity);
+        var serialized = serializer.Serialize(entityModel, entity);
         var chainKey = await chainKeys.GetAsync(cancellationToken).ConfigureAwait(false);
 
         // Wrap a fresh data key before taking the table's write lock, so a slow key service
@@ -84,6 +85,7 @@ internal sealed class BlockFlowStore(
                     serialized, dataKey, chainKey, recordedAt, cancellationToken).ConfigureAwait(false);
 
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                entityModel.SetVersion(entity, receipt.Version);
                 return receipt;
             }
         }
@@ -101,7 +103,8 @@ internal sealed class BlockFlowStore(
 
         var entityModel = model.GetEntity(typeof(TEntity));
         var key = entityModel.GetKey(entity);
-        var serialized = _serializer.Serialize(entityModel, entity);
+        var expectedVersion = entityModel.GetExpectedVersion(entity);
+        var serialized = serializer.Serialize(entityModel, entity);
         var chainKey = await chainKeys.GetAsync(cancellationToken).ConfigureAwait(false);
 
         var session = await storage.BeginWriteAsync(entityModel, cancellationToken).ConfigureAwait(false);
@@ -113,6 +116,12 @@ internal sealed class BlockFlowStore(
                 throw NotFoundOrErased(typeof(TEntity), key, state.DataKey);
             }
 
+            // Checked under the table's write lock, so no other write can slip in between.
+            if (expectedVersion is not null && expectedVersion != state.Current.Version)
+            {
+                throw new ConcurrencyConflictException(typeof(TEntity), key, expectedVersion.Value, state.Current.Version);
+            }
+
             var dataKey = await RequireDataKeyAsync(entityModel, key, state.DataKey, cancellationToken).ConfigureAwait(false);
             try
             {
@@ -121,6 +130,7 @@ internal sealed class BlockFlowStore(
                     serialized, dataKey, chainKey, Now(), cancellationToken).ConfigureAwait(false);
 
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                entityModel.SetVersion(entity, receipt.Version);
                 return receipt;
             }
             finally
@@ -130,7 +140,15 @@ internal sealed class BlockFlowStore(
         }
     }
 
-    public async Task<ChangeReceipt> DeleteAsync<TEntity>(object key, CancellationToken cancellationToken = default)
+    public Task<ChangeReceipt> DeleteAsync<TEntity>(object key, CancellationToken cancellationToken = default)
+        where TEntity : class =>
+        DeleteCoreAsync<TEntity>(key, expectedVersion: null, cancellationToken);
+
+    public Task<ChangeReceipt> DeleteAsync<TEntity>(object key, int expectedVersion, CancellationToken cancellationToken = default)
+        where TEntity : class =>
+        DeleteCoreAsync<TEntity>(key, expectedVersion, cancellationToken);
+
+    private async Task<ChangeReceipt> DeleteCoreAsync<TEntity>(object key, int? expectedVersion, CancellationToken cancellationToken)
         where TEntity : class
     {
         var entityModel = model.GetEntity(typeof(TEntity));
@@ -144,6 +162,11 @@ internal sealed class BlockFlowStore(
             if (state.Current is null)
             {
                 throw NotFoundOrErased(typeof(TEntity), key, state.DataKey);
+            }
+
+            if (expectedVersion is not null && expectedVersion != state.Current.Version)
+            {
+                throw new ConcurrencyConflictException(typeof(TEntity), key, expectedVersion.Value, state.Current.Version);
             }
 
             var receipt = await AppendAsync(
@@ -205,18 +228,71 @@ internal sealed class BlockFlowStore(
             return null;
         }
 
+        var dataKey = current.Secrets is null
+            ? null
+            : await storage.ReadDataKeyAsync(entityModel, key, cancellationToken).ConfigureAwait(false);
+
+        return (TEntity)await MaterializeAsync(entityModel, current, dataKey, cancellationToken).ConfigureAwait(false);
+    }
+
+    public IBlockFlowQuery<TEntity> Query<TEntity>()
+        where TEntity : class
+    {
+        var entityModel = model.GetEntity(typeof(TEntity));
+        return new BlockFlowQuery<TEntity>(this, entityModel, new QueryTranslator(entityModel, serializer), QuerySpec.Empty);
+    }
+
+    public IBlockFlowStore WithTransaction(DbTransaction transaction)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        return new BlockFlowStore(model, storage.WithTransaction(transaction), keyProvider, chainKeys, timeProvider, serializer);
+    }
+
+    internal async Task<IReadOnlyList<TEntity>> ExecuteQueryAsync<TEntity>(
+        EntityModel entity,
+        QuerySpec query,
+        CancellationToken cancellationToken)
+        where TEntity : class
+    {
+        if (query.Take == 0)
+        {
+            return [];
+        }
+
+        var rows = await storage.QueryAsync(entity, query, cancellationToken).ConfigureAwait(false);
+
+        var results = new List<TEntity>(rows.Count);
+        foreach (var row in rows)
+        {
+            results.Add((TEntity)await MaterializeAsync(entity, row.Current, row.DataKey, cancellationToken).ConfigureAwait(false));
+        }
+
+        return results;
+    }
+
+    internal Task<long> CountAsync(EntityModel entity, QuerySpec query, CancellationToken cancellationToken) =>
+        query.Take == 0 ? Task.FromResult(0L) : storage.CountAsync(entity, query, cancellationToken);
+
+    /// <summary>Rebuilds an entity from its current state, decrypting its [Encrypted] properties.</summary>
+    private async Task<object> MaterializeAsync(
+        EntityModel entity,
+        CurrentRecord current,
+        DataKeyRecord? dataKeyRecord,
+        CancellationToken cancellationToken)
+    {
+        var key = current.EntityKey;
         byte[]? secrets = null;
+
         if (current.Secrets is not null)
         {
-            var dataKeyRecord = await storage.ReadDataKeyAsync(entityModel, key, cancellationToken).ConfigureAwait(false);
-            var dataKey = await RequireDataKeyAsync(entityModel, key, dataKeyRecord, cancellationToken).ConfigureAwait(false);
+            var dataKey = await RequireDataKeyAsync(entity, key, dataKeyRecord, cancellationToken).ConfigureAwait(false);
             try
             {
                 secrets = Decrypt(
                     dataKey,
                     current.Secrets,
-                    KeyContexts.CurrentSecrets(model.Schema, entityModel.TableName, current.Version, EntityModel.FormatKey(key)),
-                    () => $"the current state of {entityModel.ClrType.Name} '{key}'");
+                    KeyContexts.CurrentSecrets(model.Schema, entity.TableName, current.Version, EntityModel.FormatKey(key)),
+                    () => $"the current state of {entity.ClrType.Name} '{key}'");
             }
             finally
             {
@@ -224,7 +300,7 @@ internal sealed class BlockFlowStore(
             }
         }
 
-        return (TEntity)_serializer.Materialize(entityModel, key, current.Attributes, secrets);
+        return serializer.Materialize(entity, key, current.Version, current.Attributes, secrets);
     }
 
     public async Task<IReadOnlyList<HistoryEntry<TEntity>>> GetHistoryAsync<TEntity>(
@@ -260,9 +336,10 @@ internal sealed class BlockFlowStore(
                     record.RecordedAt,
                     record.Payload is null || dataKey is null
                         ? null
-                        : (TEntity)_serializer.Deserialize(
+                        : (TEntity)serializer.Deserialize(
                             entityModel,
                             key,
+                            record.Version,
                             Decrypt(
                                 dataKey,
                                 record.Payload,

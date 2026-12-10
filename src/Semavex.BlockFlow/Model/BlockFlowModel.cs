@@ -44,12 +44,18 @@ internal sealed class EntityModel
     /// <summary>Suffix of the table holding each entity's wrapped data key.</summary>
     public const string KeysSuffix = "_keys";
 
-    public EntityModel(Type clrType, string tableName, PropertyModel key, IReadOnlyList<PropertyModel> properties)
+    public EntityModel(
+        Type clrType,
+        string tableName,
+        PropertyModel key,
+        IReadOnlyList<PropertyModel> properties,
+        PropertyModel? versionProperty = null)
     {
         ClrType = clrType;
         TableName = tableName;
         Key = key;
         Properties = properties;
+        VersionProperty = versionProperty;
         EncryptedProperties = properties.Where(property => property.IsEncrypted).ToList();
         IndexedProperties = properties.Where(property => property.IsIndexed).ToList();
         KeyKind = key.ClrType == typeof(Guid) ? KeyKind.Guid
@@ -70,8 +76,11 @@ internal sealed class EntityModel
 
     public KeyKind KeyKind { get; }
 
-    /// <summary>Every stored property except the key.</summary>
+    /// <summary>Every stored property except the key. The version property isn't stored.</summary>
     public IReadOnlyList<PropertyModel> Properties { get; }
+
+    /// <summary>The [Version] property, if the type has one.</summary>
+    public PropertyModel? VersionProperty { get; }
 
     public IReadOnlyList<PropertyModel> EncryptedProperties { get; }
 
@@ -84,6 +93,12 @@ internal sealed class EntityModel
             : throw new ArgumentException(
                 $"{ClrType.Name}.{Key.Name} must be set before saving. BlockFlow doesn't generate keys, and empty or zero keys aren't allowed.",
                 "entity");
+
+    /// <summary>Sets the [Version] property, if the type has one.</summary>
+    public void SetVersion(object instance, int version) => VersionProperty?.Property.SetValue(instance, version);
+
+    /// <summary>The version the caller read, from the [Version] property; null if the type has none.</summary>
+    public int? GetExpectedVersion(object instance) => (int?)VersionProperty?.Property.GetValue(instance);
 
     /// <summary>Validates a key passed by the caller. An <see cref="int"/> is accepted for <see cref="long"/> keys.</summary>
     public object NormalizeKey(object? key) =>
@@ -133,6 +148,9 @@ internal sealed class PropertyModel(PropertyInfo property, bool isEncrypted, boo
     public bool IsEncrypted { get; } = isEncrypted;
 
     public bool IsIndexed { get; } = isIndexed;
+
+    /// <summary>How the property is compared in queries.</summary>
+    public QueryKind QueryKind { get; } = QueryKinds.Of(property);
 }
 
 /// <summary>What <see cref="BlockFlowBuilder.AddEntity{TEntity}"/> records before validation.</summary>

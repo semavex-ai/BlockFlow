@@ -20,6 +20,8 @@ internal static class PostgreSqlSchemaScript
 
     private const string RejectFunctionName = "blockflow_reject_ledger_change";
 
+    private const string TimestampFunctionName = "blockflow_timestamptz";
+
     private const int MaxIdentifierBytes = 63;
 
     /// <summary>Quotes an identifier. Names are validated already; quoting also lets reserved words such as "order" be used.</summary>
@@ -42,6 +44,32 @@ internal static class PostgreSqlSchemaScript
     public static long LedgerLockKey(string schema, string table) => LockKey($"ledger:{schema}.{table}");
 
     public static string AcquireLock(string schema) => $"SELECT pg_advisory_xact_lock({SchemaLockKey(schema)});";
+
+    /// <summary>
+    /// The expression a query compares a property with, by its kind. [Indexed] properties are indexed
+    /// on exactly this expression, which is what lets PostgreSQL use the index.
+    /// </summary>
+    /// <param name="schema">The schema, for the timestamp function.</param>
+    /// <param name="property">An unencrypted property that can be queried.</param>
+    /// <param name="column">The attributes column, qualified as the query needs.</param>
+    public static string AttributeExpression(string schema, PropertyModel property, string column = "attributes")
+    {
+        var value = $"{column} ->> {Literal(property.JsonName)}";
+        return property.QueryKind switch
+        {
+            QueryKind.Text => $"({value})",
+            QueryKind.OrdinalText => $"(({value}) COLLATE \"C\")",
+            QueryKind.Numeric => $"(({value})::numeric)",
+            QueryKind.Double => $"(({value})::double precision)",
+            QueryKind.Boolean => $"(({value})::boolean)",
+            QueryKind.Timestamp => $"{Quote(schema)}.{Quote(TimestampFunctionName)}({value})",
+            _ => throw new ArgumentOutOfRangeException(nameof(property), $"{property.Name} can't be queried."),
+        };
+    }
+
+    /// <summary>The stored text of a property, which is null when its value is null or missing.</summary>
+    public static string AttributeText(PropertyModel property, string column = "attributes") =>
+        $"({column} ->> {Literal(property.JsonName)})";
 
     /// <summary>The idempotent statements that create or upgrade the schema and every entity's tables.</summary>
     public static string Build(BlockFlowModel model)
@@ -75,6 +103,24 @@ internal static class PostgreSqlSchemaScript
             BEGIN
                 RAISE EXCEPTION 'BlockFlow ledger %.% is append-only: % is not allowed',
                     TG_TABLE_SCHEMA, TG_TABLE_NAME, TG_OP;
+            END;
+            $blockflow$;
+
+            -- Reads a stored date and time as an instant. BlockFlow writes them in ISO 8601: with an
+            -- offset or Z the instant is fixed, and without one BlockFlow reads it as UTC. .NET's
+            -- 100-nanosecond digits are cut to PostgreSQL's microseconds, as BlockFlow cuts query
+            -- values, rather than rounded. The result never depends on session settings, so the
+            -- function is immutable and can be indexed. Indexes are built on what it returns: to
+            -- change that, create a function with a new name.
+            CREATE OR REPLACE FUNCTION {Quote(schema)}.{Quote(TimestampFunctionName)}(value text) RETURNS timestamptz
+            LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $blockflow$
+            DECLARE
+                micros text := regexp_replace(value, '([.][0-9][0-9][0-9][0-9][0-9][0-9])[0-9]+', '\1');
+            BEGIN
+                IF micros ~ '(Z|[+-][0-9][0-9]:[0-9][0-9])$' THEN
+                    RETURN micros::timestamptz;
+                END IF;
+                RETURN micros::timestamp AT TIME ZONE 'UTC';
             END;
             $blockflow$;
             """);
@@ -156,29 +202,58 @@ internal static class PostgreSqlSchemaScript
             );
             """);
 
-        foreach (var property in entity.IndexedProperties)
+        var indexes = entity.IndexedProperties
+            .Select(property => (Name: IndexName(entity, property, AttributeExpression(schema, property)), Expression: AttributeExpression(schema, property)))
+            .ToList();
+
+        // [Indexed] indexes follow the model: drop the ones for properties that are no longer
+        // indexed, or whose type changed, so a stale expression can't reject new rows.
+        var prefix = IndexPrefix(entity);
+        var expected = indexes.Count == 0 ? "ARRAY[]::text[]" : $"ARRAY[{string.Join(", ", indexes.Select(index => Literal(index.Name)))}]";
+        sql.AppendLine().AppendLine().Append($"""
+            DO $blockflow$
+            DECLARE
+                stale text;
+            BEGIN
+                FOR stale IN
+                    SELECT index_class.relname
+                    FROM pg_index
+                    JOIN pg_class index_class ON index_class.oid = pg_index.indexrelid
+                    WHERE pg_index.indrelid = {Literal(current)}::regclass
+                      AND left(index_class.relname, {prefix.Length}) = {Literal(prefix)}
+                      AND index_class.relname <> ALL ({expected})
+                LOOP
+                    EXECUTE format('DROP INDEX %I.%I', {Literal(schema)}, stale);
+                END LOOP;
+            END
+            $blockflow$;
+            """);
+
+        foreach (var (name, expression) in indexes)
         {
             sql.AppendLine().AppendLine().Append(
-                $"CREATE INDEX IF NOT EXISTS {Quote(IndexName(entity, property))} ON {current} " +
-                $"((attributes ->> {Literal(property.JsonName)}));");
+                $"CREATE INDEX IF NOT EXISTS {Quote(name)} ON {current} (({expression}));");
         }
     }
+
+    private static string IndexPrefix(EntityModel entity) => $"{entity.TableName}_ix_";
 
     /// <summary>
-    /// Index names are scoped to the schema and limited to 63 bytes. Long names are shortened
-    /// with a hash so they stay unique instead of being silently truncated by PostgreSQL.
+    /// The property's name plus a hash of the indexed expression, so changing how a property is
+    /// compared creates a new index. Index names are scoped to the schema and limited to 63 bytes:
+    /// long ones become a hash, rather than being silently truncated by PostgreSQL.
     /// </summary>
-    private static string IndexName(EntityModel entity, PropertyModel property)
+    private static string IndexName(EntityModel entity, PropertyModel property, string expression)
     {
-        var name = $"{entity.TableName}_ix_{property.JsonName}";
-        if (Encoding.UTF8.GetByteCount(name) <= MaxIdentifierBytes)
-        {
-            return name;
-        }
-
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)), 0, 4).ToLowerInvariant();
-        return $"{entity.TableName}_ix_{hash}";
+        var expressionHash = ShortHash(expression);
+        var name = $"{IndexPrefix(entity)}{property.JsonName}_{expressionHash}";
+        return Encoding.UTF8.GetByteCount(name) <= MaxIdentifierBytes
+            ? name
+            : $"{IndexPrefix(entity)}{ShortHash(property.JsonName + "\n" + expression)}";
     }
+
+    private static string ShortHash(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)), 0, 4).ToLowerInvariant();
 
     private static string Literal(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
 
