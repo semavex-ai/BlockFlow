@@ -1,0 +1,86 @@
+name: Release
+
+# Publishes the packages to nuget.org when a version tag is pushed, such as v2.0.0-preview.1.
+# It signs in with NuGet Trusted Publishing: GitHub vouches for this workflow, and nuget.org
+# returns an API key that expires after an hour. No API key is stored anywhere.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  # The nuget.org account that owns the packages and the Trusted Publishing policy (not a secret).
+  NUGET_USER: semavex.ai
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write # lets NuGet/login request a GitHub OIDC token
+
+    steps:
+      # Actions are pinned to commit hashes; Dependabot keeps them current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # to check that the tag is on main
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Check the tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          prefix="$(dotnet msbuild src/Semavex.BlockFlow -getProperty:VersionPrefix)"
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$GITHUB_REF_NAME isn't a version tag such as v2.0.0 or v2.0.0-preview.1."
+            exit 1
+          fi
+          if [[ "${version%%-*}" != "$prefix" ]]; then
+            echo "::error::The tag is for ${version%%-*}, but VersionPrefix in src/Directory.Build.props is $prefix."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release tags must be on main."
+            exit 1
+          fi
+
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --configuration Release --no-restore -p:Version="$VERSION"
+
+      # Integration tests start PostgreSQL and an S3-compatible server in Docker through Testcontainers.
+      - name: Test
+        run: dotnet test --configuration Release --no-build
+
+      - name: Pack
+        run: dotnet pack --configuration Release --no-build -p:Version="$VERSION" --output artifacts
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: artifacts
+
+      # Requested just before pushing: the key it returns is valid for an hour.
+      - name: Sign in to nuget.org
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ env.NUGET_USER }}
+
+      # Also pushes the .snupkg symbol packages. --skip-duplicate makes a re-run safe.
+      - name: Push
+        run: >
+          dotnet nuget push "artifacts/*.nupkg"
+          --api-key "${{ steps.login.outputs.NUGET_API_KEY }}"
+          --source https://api.nuget.org/v3/index.json
+          --skip-duplicate

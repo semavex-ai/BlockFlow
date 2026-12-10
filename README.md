@@ -2,11 +2,11 @@
 
 Tamper-evident, encrypted data history for .NET and PostgreSQL, with erasure that doesn't break the history.
 
-> **Status: in development.** Version 2.0 is being rebuilt from scratch and isn't ready for
-> production use or published to NuGet yet. The old `BlockFlow.Core` 1.x package is discontinued
-> (see [Version 1](#version-1)).
+> **Status: preview.** Version 2.0 is a rewrite, published as previews for evaluation and review.
+> Its storage format and API can still change before 2.0.0, so don't use it in production yet. The
+> old `BlockFlow.Core` 1.x package is discontinued (see [Version 1](#version-1)).
 
-## What 2.0 will do
+## What it does
 
 - **Encrypted fields.** Mark sensitive properties with `[Encrypted]`; they're stored with AES-256-GCM.
 - **Tamper-evident history.** Every change is appended to a keyed hash chain, so edits, deletions,
@@ -22,9 +22,8 @@ Tamper-evident, encrypted data history for .NET and PostgreSQL, with erasure tha
 - **Fits into your application.** Optimistic concurrency with a `[Version]` property, and writes that
   join your own database transactions.
 
-**Built so far:** everything above, a [sample application](samples/PaymentsApi) and a
-[threat model](docs/threat-model.md). What's left before 2.0 is the release itself: packaging,
-publishing to NuGet and final documentation.
+See it working in the [sample application](https://github.com/semavex-ai/BlockFlow/tree/main/samples/PaymentsApi),
+and what it protects against in the [threat model](https://github.com/semavex-ai/BlockFlow/blob/main/docs/threat-model.md).
 
 ## Packages
 
@@ -35,6 +34,10 @@ publishing to NuGet and final documentation.
 | `Semavex.BlockFlow.Anchors.S3` | Stores checkpoints in Amazon S3, or a compatible service, with Object Lock. |
 
 ## Quick start
+
+```shell
+dotnet add package Semavex.BlockFlow.PostgreSql --prerelease
+```
 
 ```csharp
 using Semavex.BlockFlow;
@@ -80,7 +83,7 @@ If your team applies database changes itself, get the SQL from
 Create a master key with `LocalKeyProvider.GenerateKey()`. To keep master keys in a key management
 service instead, implement `IBlockFlowKeyProvider`.
 
-The [Payments API sample](samples/PaymentsApi) puts all of this together in an ASP.NET Core API,
+The [Payments API sample](https://github.com/semavex-ai/BlockFlow/tree/main/samples/PaymentsApi) puts all of this together in an ASP.NET Core API,
 including the features below.
 
 ## Queries
@@ -268,13 +271,13 @@ What checkpoints don't cover:
 
 ## Requirements
 
-- .NET 8 or .NET 10
+- .NET 10
 - PostgreSQL 14 or later (tested with PostgreSQL 18)
 
 ## Building from source
 
-You need the .NET 10 SDK, the .NET 8 runtime (to run the .NET 8 tests) and Docker (the integration
-tests start PostgreSQL and an S3-compatible server in containers).
+You need the .NET 10 SDK and Docker (the integration tests start PostgreSQL and an S3-compatible
+server in containers).
 
 ```shell
 dotnet build
@@ -283,8 +286,8 @@ dotnet test
 
 ## Security
 
-The [threat model](docs/threat-model.md) describes exactly what BlockFlow protects against, and
-what it doesn't. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+The [threat model](https://github.com/semavex-ai/BlockFlow/blob/main/docs/threat-model.md) describes exactly what BlockFlow protects against, and
+what it doesn't. To report a vulnerability, see [SECURITY.md](https://github.com/semavex-ai/BlockFlow/blob/main/SECURITY.md).
 
 ## Version 1
 
@@ -293,4 +296,4 @@ rewrite and can't read data written by version 1. The v1 source is kept under th
 
 ## License
 
-[Apache License 2.0](LICENSE). Copyright 2026 Semavex Technologies Inc.
+[Apache License 2.0](https://github.com/semavex-ai/BlockFlow/blob/main/LICENSE). Copyright 2026 Semavex Technologies Inc.

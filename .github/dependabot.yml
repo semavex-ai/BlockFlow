@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      # The shipped packages stay on the 10.x line so .NET 8 apps aren't forced to upgrade.
+      # The shipped packages stay on the 10.x line, .NET 10's, so apps aren't forced onto newer majors.
       - dependency-name: "Microsoft.Extensions.*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Npgsql"
