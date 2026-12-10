@@ -380,6 +380,74 @@ public sealed class VerificationTests(PostgresFixture postgres) : IDisposable
         Assert.Equal([FindingKind.ChainKeyInvalid], Kinds(await VerifyAsync()));
     }
 
+    // The running application has already loaded the chain key; its own verification must still
+    // check the one that's stored.
+
+    [Fact]
+    public async Task A_chain_key_deleted_while_the_application_runs_is_detected_by_its_own_verification()
+    {
+        await using var services = await StartAsync();
+        await SeedAsync(services.GetRequiredService<IBlockFlowStore>());
+        var auditor = services.GetRequiredService<IBlockFlowAuditor>();
+        Assert.True((await auditor.VerifyAsync(null, Ct)).IsValid);
+
+        await SqlAsync($"DELETE FROM \"{_schema}\".blockflow_chain_key");
+
+        Assert.Equal([FindingKind.ChainKeyMissing], Kinds(await auditor.VerifyAsync(null, Ct)));
+    }
+
+    [Fact]
+    public async Task A_chain_key_modified_while_the_application_runs_is_detected_by_its_own_verification()
+    {
+        await using var services = await StartAsync();
+        await SeedAsync(services.GetRequiredService<IBlockFlowStore>());
+        var auditor = services.GetRequiredService<IBlockFlowAuditor>();
+        Assert.True((await auditor.VerifyAsync(null, Ct)).IsValid);
+
+        await SqlAsync($"UPDATE \"{_schema}\".blockflow_chain_key SET wrapped_key = set_byte(wrapped_key, 20, get_byte(wrapped_key, 20) # 1)");
+
+        Assert.Equal([FindingKind.ChainKeyInvalid], Kinds(await auditor.VerifyAsync(null, Ct)));
+    }
+
+    [Fact]
+    public async Task A_chain_key_replaced_while_the_application_runs_is_detected_by_its_own_verification()
+    {
+        await using var services = await StartAsync();
+        await SeedAsync(services.GetRequiredService<IBlockFlowStore>());
+        var auditor = services.GetRequiredService<IBlockFlowAuditor>();
+        Assert.True((await auditor.VerifyAsync(null, Ct)).IsValid);
+
+        // Delete the chain key, then let another instance of the application write: it creates a new one.
+        await SqlAsync($"DELETE FROM \"{_schema}\".blockflow_chain_key");
+        await using (var otherInstance = CreateServices())
+        {
+            await otherInstance.GetRequiredService<IBlockFlowStore>().InsertAsync(NewPatient("Hedy"), Ct);
+        }
+
+        var report = await auditor.VerifyAsync(null, Ct);
+
+        Assert.False(report.IsValid);
+        Assert.Contains(FindingKind.ChainMismatch, Kinds(report));
+        Assert.Equal(Kinds(await VerifyAsync()), Kinds(report));
+    }
+
+    [Fact]
+    public async Task An_unchanged_chain_key_is_not_unwrapped_again_for_each_verification()
+    {
+        var keyProvider = new CountingKeyProvider(new LocalKeyProvider("test-1", MasterKey));
+        await using var services = postgres.CreateServices(_schema, blockFlow =>
+            blockFlow.UseKeyProvider(keyProvider).AddEntity<Patient>().AddEntity<Order>());
+        await services.EnsureBlockFlowSchemaAsync(Ct);
+        await SeedAsync(services.GetRequiredService<IBlockFlowStore>());
+        var auditor = services.GetRequiredService<IBlockFlowAuditor>();
+        var chainKeyContext = KeyContexts.ChainKey(_schema);
+
+        Assert.True((await auditor.VerifyAsync(null, Ct)).IsValid);
+        Assert.True((await auditor.VerifyAsync(null, Ct)).IsValid);
+
+        Assert.Equal(1, keyProvider.Unwraps(chainKeyContext));
+    }
+
     // ---- Attacks on checkpoints ----
 
     [Fact]
@@ -557,6 +625,25 @@ public sealed class VerificationTests(PostgresFixture postgres) : IDisposable
     private string CheckpointPath(string id) => Path.Combine(_anchorDirectory, _schema, id + ".json");
 
     private Task SqlAsync(string sql) => postgres.ExecuteAsync(sql, Ct);
+
+    /// <summary>A key provider that counts unwraps, as a key management service would bill them.</summary>
+    private sealed class CountingKeyProvider(IBlockFlowKeyProvider inner) : IBlockFlowKeyProvider
+    {
+        private readonly ConcurrentQueue<byte[]> _unwrapContexts = new();
+
+        public int Unwraps(byte[] context) => _unwrapContexts.Count(unwrapped => unwrapped.AsSpan().SequenceEqual(context));
+
+        public ValueTask<WrappedKey> WrapKeyAsync(
+            ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> context, CancellationToken cancellationToken = default) =>
+            inner.WrapKeyAsync(key, context, cancellationToken);
+
+        public ValueTask<byte[]> UnwrapKeyAsync(
+            WrappedKey wrappedKey, ReadOnlyMemory<byte> context, CancellationToken cancellationToken = default)
+        {
+            _unwrapContexts.Enqueue(context.ToArray());
+            return inner.UnwrapKeyAsync(wrappedKey, context, cancellationToken);
+        }
+    }
 
     /// <summary>Runs SQL with the ledger's append-only triggers off, as the table's owner can.</summary>
     private Task BypassTriggersAsync(string sql) =>
