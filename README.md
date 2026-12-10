@@ -83,6 +83,18 @@ If your team applies database changes itself, get the SQL from
 Create a master key with `LocalKeyProvider.GenerateKey()`. To keep master keys in a key management
 service instead, implement `IBlockFlowKeyProvider`.
 
+Given a connection string, `UsePostgreSql` connects Npgsql to your application's logging, and Npgsql
+logs every SQL statement it runs at Information level. It logs the SQL text only, never parameter values, so no data or keys
+reach your logs. To keep the statements out of them, raise Npgsql's level in `appsettings.json`:
+
+```json
+"Logging": {
+  "LogLevel": {
+    "Npgsql": "Warning"
+  }
+}
+```
+
 The [Payments API sample](https://github.com/semavex-ai/BlockFlow/tree/main/samples/PaymentsApi) puts all of this together in an ASP.NET Core API,
 including the features below.
 
