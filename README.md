@@ -311,4 +311,4 @@ rewrite and can't read data written by version 1. The v1 source is kept under th
 
 ## License
 
-[Apache License 2.0](https://github.com/semavex-ai/BlockFlow/blob/main/LICENSE). Copyright 2026 Semavex Technologies Inc.
+[Apache License 2.0](https://github.com/semavex-ai/BlockFlow/blob/main/LICENSE). Copyright 2026 Technologies Semavex inc.

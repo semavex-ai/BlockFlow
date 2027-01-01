@@ -8,8 +8,8 @@
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
 
-    <Company>Semavex Technologies Inc.</Company>
-    <Authors>Semavex Technologies Inc.</Authors>
-    <Copyright>Copyright 2026 Semavex Technologies Inc.</Copyright>
+    <Company>Technologies Semavex inc.</Company>
+    <Authors>Technologies Semavex inc.</Authors>
+    <Copyright>Copyright 2026 Technologies Semavex inc.</Copyright>
   </PropertyGroup>
 </Project>
